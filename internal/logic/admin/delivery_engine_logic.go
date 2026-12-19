@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EbadiDev/anahix-server/internal/logic/pricing"
 	"github.com/EbadiDev/anahix-server/internal/logic/provider/fulfillment"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
@@ -16,7 +18,6 @@ import (
 	"github.com/EbadiDev/anahix-server/pkg/exchangerate"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
-	"gorm.io/gorm/clause"
 )
 
 type DeliveryEngineLogic struct {
@@ -32,28 +33,11 @@ func NewDeliveryEngineLogic(ctx context.Context, svcCtx *svc.ServiceContext) *De
 }
 
 func (l *DeliveryEngineLogic) getInstantDeliveryConfig() (enabled bool, apiKey string, margin float64) {
-	var settings []model.SystemSetting
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("category IN (?, ?)", "instant_delivery", "insightx").Find(&settings).Error
-
-	configMap := make(map[string]string)
-	for _, s := range settings {
-		configMap[s.Key] = s.Value
+	cfg, err := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), fulfillment.ProviderInsightX)
+	if err != nil {
+		return false, "", 25
 	}
-
-	enabled = configMap["provider_enabled"] == "true" || configMap["insightx_enabled"] == "true"
-	apiKey = configMap["provider_api_key"]
-	if apiKey == "" {
-		apiKey = configMap["insightx_api_key"]
-	}
-
-	if marginStr, ok := configMap["provider_margin_percent"]; ok {
-		margin, _ = strconv.ParseFloat(marginStr, 64)
-	} else if marginStr, ok := configMap["insightx_margin_percent"]; ok {
-		margin, _ = strconv.ParseFloat(marginStr, 64)
-	} else {
-		margin = 25.0
-	}
-	return
+	return cfg.Enabled, cfg.APIKey, cfg.MarginPercent
 }
 
 func (l *DeliveryEngineLogic) GetInstantDeliverySettings() (*types.InstantDeliverySettingsResponse, error) {
@@ -117,38 +101,13 @@ func (l *DeliveryEngineLogic) GetInsightXSettings() (*types.InstantDeliverySetti
 }
 
 func (l *DeliveryEngineLogic) UpdateInstantDeliverySettings(req *types.UpdateInstantDeliverySettingsRequest) error {
-	upsertSetting := func(key, value, desc, valType string) error {
-		setting := model.SystemSetting{
-			Category: "instant_delivery",
-			Key:      key,
-			Value:    value,
-			Desc:     desc,
-			Type:     valType,
-		}
-		return l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "key"}},
-			DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
-		}).Create(&setting).Error
+	upd := &types.UpdateBotProviderSettingsRequest{
+		Key:           fulfillment.ProviderInsightX,
+		Enabled:       req.Enabled,
+		APIKey:        req.APIKey,
+		MarginPercent: req.MarginPercent,
 	}
-
-	if req.Enabled != nil {
-		enVal := "false"
-		if *req.Enabled {
-			enVal = "true"
-		}
-		_ = upsertSetting("provider_enabled", enVal, "فعال‌سازی موتور تحویل آنی آناهیکس", "bool")
-	}
-
-	if req.APIKey != "" {
-		_ = upsertSetting("provider_api_key", req.APIKey, "کلید اتصال مخزن تحویل آنی آناهیکس", "string")
-	}
-
-	if req.MarginPercent != nil {
-		marginStr := fmt.Sprintf("%.2f", *req.MarginPercent)
-		_ = upsertSetting("provider_margin_percent", marginStr, "درصد مارجین سود لایسنس‌ها", "float")
-	}
-
-	return nil
+	return l.UpdateBotProviderSettings(upd)
 }
 
 func (l *DeliveryEngineLogic) UpdateInsightXSettings(req *types.UpdateInstantDeliverySettingsRequest) error {
@@ -364,7 +323,13 @@ func (l *DeliveryEngineLogic) LinkProductToProvider(req *types.LinkProductProvid
 		updates["delivery_strategy"] = req.DeliveryStrategy
 	}
 
-	return l.svcCtx.DB.WithContext(l.ctx).Model(&product).Updates(updates).Error
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&product).Updates(updates).Error; err != nil {
+		return err
+	}
+	if req.ExternalProductID > 0 {
+		upsertSupplierBinding(l.svcCtx.DB.WithContext(l.ctx), product.ID, "insightx", strconv.FormatInt(req.ExternalProductID, 10))
+	}
+	return nil
 }
 
 func (l *DeliveryEngineLogic) LinkProductToInsightX(req *types.LinkProductProviderRequest) error {
@@ -373,92 +338,113 @@ func (l *DeliveryEngineLogic) LinkProductToInsightX(req *types.LinkProductProvid
 
 func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSettingDTO, error) {
 	effectiveRate := l.getEffectiveRate()
+	_ = fulfillment.EnsureDefaultSources(l.svcCtx.DB.WithContext(l.ctx))
 
-	var settings []model.SystemSetting
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("category = ?", "bot_providers").Find(&settings).Error
-
-	settingMap := make(map[string]string)
-	for _, s := range settings {
-		settingMap[s.Key] = s.Value
+	var sources []model.SupplierSource
+	if err := l.svcCtx.DB.WithContext(l.ctx).Order("priority asc, `key` asc").Find(&sources).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	adapters := map[string]fulfillment.FulfillmentAdapter{}
+	for _, a := range l.svcCtx.FulfillmentManager.ListAdapters() {
+		adapters[a.GetProviderKey()] = a
 	}
 
-	adapters := l.svcCtx.FulfillmentManager.ListAdapters()
-	result := make([]types.BotProviderSettingDTO, 0, len(adapters))
-
-	for _, adapter := range adapters {
-		key := adapter.GetProviderKey()
-		nameFA := adapter.GetProviderNameFA()
-
-		enabled := settingMap["provider_"+key+"_enabled"] == "true"
-		apiKey := settingMap["provider_"+key+"_api_key"]
-		baseURL := settingMap["provider_"+key+"_base_url"]
-		if baseURL == "" {
+	result := make([]types.BotProviderSettingDTO, 0, len(sources))
+	for i := range sources {
+		src := &sources[i]
+		adapter, ok := adapters[src.Adapter]
+		if !ok {
+			adapter, _ = l.svcCtx.FulfillmentManager.GetAdapter(src.Key)
+		}
+		baseURL := src.BaseURL
+		if baseURL == "" && adapter != nil {
 			baseURL = adapter.GetDefaultBaseURL()
 		}
-
-		margin := 25.0
-		if mStr, ok := settingMap["provider_"+key+"_margin"]; ok && mStr != "" {
-			if mVal, err := strconv.ParseFloat(mStr, 64); err == nil && mVal >= 0 {
-				margin = mVal
-			}
+		nameFA := src.NameFA
+		if nameFA == "" && adapter != nil {
+			nameFA = adapter.GetProviderNameFA()
 		}
-
-		// Fallback for InsightX legacy settings
-		if key == fulfillment.ProviderInsightX && apiKey == "" {
-			_, legacyKey, legacyMargin := l.getInstantDeliveryConfig()
-			if legacyKey != "" {
-				apiKey = legacyKey
-				margin = legacyMargin
-				enabled = true
-			}
-		}
-
-		hasKey := apiKey != ""
+		hasKey := src.APIKey != ""
 		maskedKey := ""
-		if len(apiKey) > 8 {
-			maskedKey = apiKey[:4] + "••••••••" + apiKey[len(apiKey)-4:]
+		if len(src.APIKey) > 8 {
+			maskedKey = src.APIKey[:4] + "••••••••" + src.APIKey[len(src.APIKey)-4:]
 		} else if hasKey {
 			maskedKey = "••••••••"
 		}
 
-		cfg := fulfillment.ProviderConfig{
-			Key:           key,
-			NameFA:        nameFA,
-			Enabled:       enabled,
-			APIKey:        apiKey,
-			BaseURL:       baseURL,
-			MarginPercent: margin,
-		}
-
-		balanceUSD := 0.0
 		statusMsg := "کلید اتصال تنظیم نشده است"
 		isConnected := false
+		balanceUSD := src.BalanceUSD
+		balanceIDR := src.BalanceIDR
 
-		if hasKey {
-			bal, err := adapter.GetBalance(http.DefaultClient, cfg)
-			if err != nil {
+		if hasKey && adapter != nil {
+			cfg := fulfillment.ProviderConfig{
+				Key:           src.Adapter,
+				NameFA:        nameFA,
+				Enabled:       src.Enabled,
+				APIKey:        src.APIKey,
+				BaseURL:       baseURL,
+				MarginPercent: src.MarginPercent,
+				Currency:      src.Currency,
+			}
+			if bal, err := adapter.GetBalance(http.DefaultClient, cfg); err != nil {
 				statusMsg = fmt.Sprintf("خطا: %v", err)
+				src.LastError = err.Error()
+				src.Status = "error"
 			} else {
 				balanceUSD = bal.BalanceUSD
 				statusMsg = "اتصال موفق و فعال"
 				isConnected = true
+				src.BalanceUSD = bal.BalanceUSD
+				src.LastError = ""
+				src.Status = "connected"
+				if bal.Raw != nil {
+					if rawBytes, merr := json.Marshal(bal.Raw); merr == nil {
+						var rb struct {
+							Balance struct {
+								IDR float64 `json:"IDR"`
+							} `json:"balance"`
+						}
+						if json.Unmarshal(rawBytes, &rb) == nil {
+							balanceIDR = rb.Balance.IDR
+						}
+					}
+				}
 			}
+			now := time.Now()
+			src.LastBalanceAt = &now
+			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
+				Updates(map[string]interface{}{
+					"balance_usd":     src.BalanceUSD,
+					"balance_idr":     balanceIDR,
+					"status":          src.Status,
+					"last_error":      src.LastError,
+					"last_balance_at": now,
+				}).Error
 		}
 
 		balanceToman := int64(balanceUSD * float64(effectiveRate))
-
 		result = append(result, types.BotProviderSettingDTO{
-			Key:           key,
+			ID:            src.ID.String(),
+			Key:           src.Key,
 			NameFA:        nameFA,
-			Enabled:       enabled,
+			Enabled:       src.Enabled,
 			HasAPIKey:     hasKey,
 			APIKeyMasked:  maskedKey,
 			BaseURL:       baseURL,
-			MarginPercent: margin,
+			ProxyURL:      src.ProxyURL,
+			MarginPercent: src.MarginPercent,
+			Priority:      src.Priority,
 			BalanceUSD:    balanceUSD,
+			BalanceIDR:    balanceIDR,
 			BalanceToman:  balanceToman,
 			StatusMessage: statusMsg,
 			IsConnected:   isConnected,
+			Currency:      src.Currency,
+			DocsURL:       src.DocsURL,
+			HelpText:      src.HelpText,
+			KeyPrefix:     src.KeyPrefix,
+			LastSyncAt:    src.LastSyncAt,
 		})
 	}
 
@@ -486,57 +472,61 @@ func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProv
 	if req.Key == "" {
 		return xerr.NewErrCode(xerr.InvalidParams)
 	}
+	key := strings.ToLower(strings.TrimSpace(req.Key))
+	if err := fulfillment.EnsureDefaultSources(l.svcCtx.DB.WithContext(l.ctx)); err != nil {
+		return err
+	}
 
-	upsertSetting := func(k, val string) error {
-		var setting model.SystemSetting
-		err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", k).First(&setting).Error
-		if err == nil {
-			return l.svcCtx.DB.WithContext(l.ctx).Model(&setting).Updates(map[string]interface{}{
-				"category":   "bot_providers",
-				"value":      val,
-				"updated_at": time.Now(),
-			}).Error
+	var src model.SupplierSource
+	err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", key).First(&src).Error
+	if err != nil {
+		if _, derr := l.svcCtx.FulfillmentManager.GetAdapter(key); derr != nil {
+			return xerr.NewErrMsg("تامین‌کننده یافت نشد")
 		}
-		newSetting := model.SystemSetting{
-			Category:  "bot_providers",
-			Key:       k,
-			Value:     val,
-			Type:      "string",
-			CreatedAt: time.Now(),
-			UpdatedAt: time.Now(),
+		def, _ := fulfillment.ProviderDefinition(key)
+		src = model.SupplierSource{
+			Key: key, Name: def.Name, NameFA: def.NameFA, Adapter: key,
+			BaseURL: def.DefaultURL, DocsURL: def.DocsURL, HelpText: def.HelpText,
+			KeyPrefix: def.KeyPrefix, Priority: def.Priority, MarginPercent: 25,
+			Currency: "USD", RateLimitPerMin: 60,
 		}
-		return l.svcCtx.DB.WithContext(l.ctx).Create(&newSetting).Error
 	}
 
 	if req.Enabled != nil {
-		enStr := "false"
-		if *req.Enabled {
-			enStr = "true"
-		}
-		if err := upsertSetting("provider_"+req.Key+"_enabled", enStr); err != nil {
-			return err
-		}
+		src.Enabled = *req.Enabled
 	}
-
 	if req.APIKey != "" {
-		if err := upsertSetting("provider_"+req.Key+"_api_key", req.APIKey); err != nil {
-			return err
-		}
+		src.APIKey = req.APIKey
 	}
-
 	if req.BaseURL != "" {
-		if err := upsertSetting("provider_"+req.Key+"_base_url", req.BaseURL); err != nil {
-			return err
-		}
+		src.BaseURL = req.BaseURL
 	}
-
+	if req.ProxyURL != nil {
+		src.ProxyURL = strings.TrimSpace(*req.ProxyURL)
+	}
 	if req.MarginPercent != nil {
-		mStr := fmt.Sprintf("%.2f", *req.MarginPercent)
-		if err := upsertSetting("provider_"+req.Key+"_margin", mStr); err != nil {
-			return err
+		src.MarginPercent = *req.MarginPercent
+	}
+	if req.Currency != nil {
+		cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
+		if cur != "" && cur != "USD" && cur != "IDR" {
+			return xerr.NewErrCodeMsg(xerr.InvalidParams, "ارز باید USD یا IDR باشد")
+		}
+		if cur != "" {
+			src.Currency = cur
 		}
 	}
+	if req.Priority != nil {
+		src.Priority = *req.Priority
+	}
 
+	if src.ID == uuid.Nil {
+		if err := l.svcCtx.DB.WithContext(l.ctx).Create(&src).Error; err != nil {
+			return xerr.NewErrCode(xerr.DatabaseError)
+		}
+	} else if err := l.svcCtx.DB.WithContext(l.ctx).Save(&src).Error; err != nil {
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
 	return nil
 }
 
@@ -555,14 +545,11 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 		}, nil
 	}
 
+	stored, _ := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), req.Key)
 	apiKey := req.APIKey
 	if apiKey == "" {
-		var setting model.SystemSetting
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", "provider_"+req.Key+"_api_key").First(&setting).Error; err == nil {
-			apiKey = setting.Value
-		}
+		apiKey = stored.APIKey
 	}
-
 	if apiKey == "" {
 		return &types.TestBotProviderConnectionResponse{
 			Success:     false,
@@ -573,13 +560,17 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 
 	baseURL := req.BaseURL
 	if baseURL == "" {
+		baseURL = stored.BaseURL
+	}
+	if baseURL == "" {
 		baseURL = adapter.GetDefaultBaseURL()
 	}
 
 	cfg := fulfillment.ProviderConfig{
-		Key:     req.Key,
-		APIKey:  apiKey,
-		BaseURL: baseURL,
+		Key:      req.Key,
+		APIKey:   apiKey,
+		BaseURL:  baseURL,
+		Currency: stored.Currency,
 	}
 
 	bal, err := adapter.GetBalance(http.DefaultClient, cfg)
@@ -603,55 +594,37 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 
 func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh bool) ([]fulfillment.ProviderProductDTO, error) {
 	effectiveRate := l.getEffectiveRate()
-
-	var settings []model.SystemSetting
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("category = ?", "bot_providers").Find(&settings).Error
-
-	settingMap := make(map[string]string)
-	for _, s := range settings {
-		settingMap[s.Key] = s.Value
+	cfg, err := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), providerKey)
+	if err != nil {
+		return nil, err
 	}
-
-	apiKey := settingMap["provider_"+providerKey+"_api_key"]
-	baseURL := settingMap["provider_"+providerKey+"_base_url"]
-	margin := 25.0
-	if mStr, ok := settingMap["provider_"+providerKey+"_margin"]; ok && mStr != "" {
-		if mVal, err := strconv.ParseFloat(mStr, 64); err == nil && mVal >= 0 {
-			margin = mVal
-		}
-	}
-
-	if providerKey == fulfillment.ProviderInsightX && apiKey == "" {
-		_, legacyKey, legacyMargin := l.getInstantDeliveryConfig()
-		if legacyKey != "" {
-			apiKey = legacyKey
-			margin = legacyMargin
-		}
-	}
-
-	if apiKey == "" {
+	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("کلید API برای تامین‌کننده %s تنظیم نشده است", providerKey)
 	}
 
-	cfg := fulfillment.ProviderConfig{
-		Key:           providerKey,
-		APIKey:        apiKey,
-		BaseURL:       baseURL,
-		MarginPercent: margin,
+	var src model.SupplierSource
+	_ = l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", providerKey).First(&src).Error
+	defaults := pricing.Effective{
+		MarginPercent: cfg.MarginPercent,
+		RoundingStep:  500,
 	}
+	eff := pricing.Resolve(l.svcCtx.DB.WithContext(l.ctx), providerKey, "", "", defaults)
 
 	items, err := l.svcCtx.FulfillmentManager.GetCatalog(providerKey, cfg, forceRefresh)
 	if err != nil {
+		if src.ID != uuid.Nil {
+			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
+				Updates(map[string]interface{}{"status": "error", "last_error": err.Error()}).Error
+		}
 		return nil, err
 	}
 
 	// Fetch existing products in Anahix to mark which items are already linked
 	var products []model.Product
 	_ = l.svcCtx.DB.WithContext(l.ctx).Select("id, title_fa, external_provider, external_product_id, external_product_id_str").Find(&products).Error
-
 	linkedMap := make(map[string][]string)
 	for _, prod := range products {
-		if prod.ExternalProvider == providerKey || (prod.ExternalProvider == "third_party_api" && providerKey == fulfillment.ProviderInsightX) {
+		if prod.ExternalProvider == providerKey || (prod.ExternalProvider == "third_party_api" && providerKey == fulfillment.ProviderInsightX) || (prod.ExternalProvider == "" && providerKey == fulfillment.ProviderInsightX) {
 			targetKey := prod.ExternalProductIDStr
 			if targetKey == "" && prod.ExternalProductID > 0 {
 				targetKey = strconv.FormatInt(prod.ExternalProductID, 10)
@@ -663,18 +636,70 @@ func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh boo
 	}
 
 	for i := range items {
-		// Calculate suggested Toman price: CostUSD * Rate * (1 + Margin/100) rounded to 500
-		costToman := float64(items[i].PriceUSD) * float64(effectiveRate) * (1.0 + margin/100.0)
-		tomanRounded := int64(math.Ceil(costToman/500.0) * 500.0)
-		items[i].PriceToman = tomanRounded
-
+		_, priceToman := pricing.Calculate(items[i].PriceUSD, effectiveRate, eff)
+		items[i].PriceToman = priceToman
 		if titles, linked := linkedMap[items[i].ID]; linked {
 			items[i].IsLinked = true
 			items[i].LinkedProducts = titles
 		}
 	}
 
+	_ = l.upsertSupplierProducts(providerKey, items)
+	if src.ID != uuid.Nil {
+		now := time.Now()
+		_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
+			Updates(map[string]interface{}{"status": "connected", "last_error": "", "last_sync_at": now}).Error
+	}
+
 	return items, nil
+}
+
+func (l *DeliveryEngineLogic) upsertSupplierProducts(sourceKey string, items []fulfillment.ProviderProductDTO) error {
+	now := time.Now()
+	seen := make([]string, 0, len(items))
+	for _, it := range items {
+		seen = append(seen, it.ID)
+		tiersJSON, _ := json.Marshal(it.Tiers)
+		var sp model.SupplierProduct
+		err := l.svcCtx.DB.WithContext(l.ctx).Where("source_key = ? AND external_id = ?", sourceKey, it.ID).First(&sp).Error
+		if err == nil {
+			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierProduct{}).Where("id = ?", sp.ID).
+				Updates(map[string]interface{}{
+					"name": it.Name, "description": it.Description, "delivery_kind": it.DeliveryKind,
+					"warranty": it.Warranty, "stock": it.Stock, "shop_stock": it.ShopStock,
+					"can_buy_idr": it.CanBuyIDR, "can_buy_usd": it.CanBuyUSD, "currency": it.Currency,
+					"cost_usd": it.PriceUSD, "shop_price_usd": it.ShopPriceUSD,
+					"tiers_json": string(tiersJSON), "is_active": true, "price_toman": it.PriceToman,
+					"last_seen_at": now, "updated_at": now,
+				}).Error
+			continue
+		}
+		_ = l.svcCtx.DB.WithContext(l.ctx).Create(&model.SupplierProduct{
+			SourceKey: sourceKey, ExternalID: it.ID, Name: it.Name, Description: it.Description,
+			DeliveryKind: it.DeliveryKind, Warranty: it.Warranty, Stock: it.Stock, ShopStock: it.ShopStock,
+			CanBuyIDR: it.CanBuyIDR, CanBuyUSD: it.CanBuyUSD, CostCurrency: it.Currency,
+			CostUSD: it.PriceUSD, PriceToman: it.PriceToman, ShopPriceUSD: it.ShopPriceUSD,
+			TiersJSON: string(tiersJSON), IsActive: true, LastSeenAt: now,
+		}).Error
+	}
+	q := l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierProduct{}).Where("source_key = ?", sourceKey)
+	if len(seen) > 0 {
+		q = q.Where("external_id NOT IN ?", seen)
+	}
+	_ = q.Update("is_active", false).Error
+	return nil
+}
+
+func (l *DeliveryEngineLogic) ListSupplierProducts(sourceKey string) ([]model.SupplierProduct, error) {
+	var products []model.SupplierProduct
+	q := l.svcCtx.DB.WithContext(l.ctx).Order("name asc")
+	if strings.TrimSpace(sourceKey) != "" {
+		q = q.Where("source_key = ?", strings.TrimSpace(sourceKey))
+	}
+	if err := q.Find(&products).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	return products, nil
 }
 
 func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductRequest) (*model.Product, error) {
@@ -773,12 +798,29 @@ func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductReques
 		OutOfStockText:        outOfStockText,
 	}
 
+	// Enrich from persisted supplier_products snapshot when available.
+	var sp model.SupplierProduct
+	if errSP := l.svcCtx.DB.WithContext(l.ctx).Where("source_key = ? AND external_id = ?", req.ProviderKey, req.ExternalProductID).First(&sp).Error; errSP == nil {
+		if prod.SupplierDeliveryKind == "" {
+			prod.SupplierDeliveryKind = sp.DeliveryKind
+		}
+		if prod.SupplierWarranty == "" {
+			prod.SupplierWarranty = sp.Warranty
+		}
+		prod.SupplierTiersJSON = sp.TiersJSON
+		prod.SupplierStock = sp.Stock
+		prod.SupplierShopStock = sp.ShopStock
+		now := time.Now()
+		prod.SupplierStockSyncedAt = &now
+	}
+
 	if err == nil {
 		// Update existing
 		prod.ID = existing.ID
 		if err := l.svcCtx.DB.WithContext(l.ctx).Save(&prod).Error; err != nil {
 			return nil, err
 		}
+		upsertSupplierBinding(l.svcCtx.DB.WithContext(l.ctx), prod.ID, req.ProviderKey, req.ExternalProductID)
 		return &prod, nil
 	}
 
@@ -787,6 +829,7 @@ func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductReques
 	if err := l.svcCtx.DB.WithContext(l.ctx).Create(&prod).Error; err != nil {
 		return nil, err
 	}
+	upsertSupplierBinding(l.svcCtx.DB.WithContext(l.ctx), prod.ID, req.ProviderKey, req.ExternalProductID)
 
 	return &prod, nil
 }
@@ -886,27 +929,10 @@ func (l *DeliveryEngineLogic) SyncInventoryWithBots() (*types.SyncInventoryRespo
 		providerMap[key] = append(providerMap[key], p)
 	}
 
-	var settings []model.SystemSetting
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("category IN (?, ?)", "bot_providers", "insightx").Find(&settings).Error
-	settingMap := make(map[string]string)
-	for _, s := range settings {
-		settingMap[s.Key] = s.Value
-	}
-
 	for provKey, prods := range providerMap {
-		apiKey := settingMap["provider_"+provKey+"_api_key"]
-		if apiKey == "" && provKey == fulfillment.ProviderInsightX {
-			apiKey = settingMap["insightx_api_key"]
-		}
-		baseURL := settingMap["provider_"+provKey+"_base_url"]
-		if apiKey == "" {
+		botCfg, cfgErr := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), provKey)
+		if cfgErr != nil || botCfg.APIKey == "" {
 			continue
-		}
-
-		botCfg := fulfillment.ProviderConfig{
-			Key:     provKey,
-			APIKey:  apiKey,
-			BaseURL: baseURL,
 		}
 
 		catalogItems, catErr := l.svcCtx.FulfillmentManager.GetCatalog(provKey, botCfg, true)
@@ -934,9 +960,19 @@ func (l *DeliveryEngineLogic) SyncInventoryWithBots() (*types.SyncInventoryRespo
 					}
 
 					updates := map[string]interface{}{
-						"manual_stock": stock,
-						"stock_mode":   stockMode,
-						"updated_at":   time.Now(),
+						"manual_stock":             stock,
+						"stock_mode":               stockMode,
+						"supplier_stock":           item.Stock,
+						"supplier_shop_stock":      item.ShopStock,
+						"supplier_delivery_kind":   item.DeliveryKind,
+						"supplier_warranty":        item.Warranty,
+						"supplier_stock_synced_at": time.Now(),
+						"updated_at":               time.Now(),
+					}
+					if len(item.Tiers) > 0 {
+						if tj, merr := json.Marshal(item.Tiers); merr == nil {
+							updates["supplier_tiers_json"] = string(tj)
+						}
 					}
 					if item.PriceUSD > 0 {
 						updates["base_cost_usd"] = item.PriceUSD

@@ -32,6 +32,7 @@ func setupTestCustomerAdminDB(t *testing.T) (*svc.ServiceContext, model.Customer
 		&model.ReferralCommission{},
 		&model.SystemSetting{},
 		&model.AdminActionLog{},
+		&model.InventoryItem{},
 	)
 	if err != nil {
 		t.Fatalf("failed to auto migrate tables: %v", err)
@@ -305,7 +306,7 @@ func TestOrderDeskLogic_ListAllAndRefund(t *testing.T) {
 	var order model.Order
 	svcCtx.DB.First(&order)
 
-	prevBalance := cust.BalanceToman // 100,000
+	prevBalance := cust.BalanceToman      // 100,000
 	orderAmount := order.TotalAmountToman // 450,000
 
 	updateReq := &types.AdminUpdateOrderStatusRequest{

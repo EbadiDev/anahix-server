@@ -20,6 +20,17 @@ jwt:
 vault:
   master_key: "anahix-aes-256-gcm-vault-master-secret-key-change-in-prod"
 
+cors_allowed_origins:
+  - "https://anahix.ir"
+  - "https://www.anahix.ir"
+  - "http://localhost:3000"
+  - "http://localhost:5173"
+
+redis:
+  addr: ""
+  password: ""
+  db: 0
+
 site:
   name: "Anahix"
   brand_fa: "آناهیکس"

@@ -69,52 +69,70 @@ func (l *ReviewLogic) GetProductReviews(productSlug string, ratingFilter int, so
 		return nil, xerr.NewErrMsg("محصول مورد نظر یافت نشد")
 	}
 
-	// 2. Fetch all approved reviews for this product to compute summary
-	var allApproved []model.Review
-	if err := l.svcCtx.DB.WithContext(l.ctx).
-		Where("product_id = ? AND status = ?", product.ID, model.ReviewStatusApproved).
-		Find(&allApproved).Error; err != nil {
-		return nil, xerr.NewErrCode(xerr.DatabaseError)
-	}
-
-	totalApproved := int64(len(allApproved))
+	// 2. Compute summary with SQL aggregates (avoid loading all review rows).
 	summary := types.ProductReviewsSummary{
-		TotalReviews:    totalApproved,
 		TopTags:         []types.ExperienceTagSummary{},
 		RatingBreakdown: types.RatingBreakdown{},
 	}
+	type reviewAggregate struct {
+		Total     int64
+		AvgRating float64
+		Positive  int64
+		Verified  int64
+		Star1     int64
+		Star2     int64
+		Star3     int64
+		Star4     int64
+		Star5     int64
+	}
+	var agg reviewAggregate
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Review{}).
+		Select(`COUNT(*) as total,
+			COALESCE(AVG(rating), 0) as avg_rating,
+			COALESCE(SUM(CASE WHEN rating >= 4 THEN 1 ELSE 0 END), 0) as positive,
+			COALESCE(SUM(CASE WHEN is_verified_buyer THEN 1 ELSE 0 END), 0) as verified,
+			COALESCE(SUM(CASE WHEN rating = 1 THEN 1 ELSE 0 END), 0) as star1,
+			COALESCE(SUM(CASE WHEN rating = 2 THEN 1 ELSE 0 END), 0) as star2,
+			COALESCE(SUM(CASE WHEN rating = 3 THEN 1 ELSE 0 END), 0) as star3,
+			COALESCE(SUM(CASE WHEN rating = 4 THEN 1 ELSE 0 END), 0) as star4,
+			COALESCE(SUM(CASE WHEN rating = 5 THEN 1 ELSE 0 END), 0) as star5`).
+		Where("product_id = ? AND status = ?", product.ID, model.ReviewStatusApproved).
+		Scan(&agg).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+
+	totalApproved := agg.Total
+	summary.TotalReviews = totalApproved
+	summary.VerifiedBuyersCount = agg.Verified
+	summary.RatingBreakdown.Star1 = agg.Star1
+	summary.RatingBreakdown.Star2 = agg.Star2
+	summary.RatingBreakdown.Star3 = agg.Star3
+	summary.RatingBreakdown.Star4 = agg.Star4
+	summary.RatingBreakdown.Star5 = agg.Star5
 
 	if totalApproved > 0 {
-		var sumRating int64
-		var positiveCount int64
+		pct := func(v int64) int {
+			return int(math.Round(float64(v) / float64(totalApproved) * 100))
+		}
+		summary.RatingBreakdown.Star5Percent = pct(agg.Star5)
+		summary.RatingBreakdown.Star4Percent = pct(agg.Star4)
+		summary.RatingBreakdown.Star3Percent = pct(agg.Star3)
+		summary.RatingBreakdown.Star2Percent = pct(agg.Star2)
+		summary.RatingBreakdown.Star1Percent = pct(agg.Star1)
+		summary.AverageRating = math.Round(agg.AvgRating*10) / 10
+		summary.SatisfactionRate = pct(agg.Positive)
+
+		// Fetch only tags column for tag frequency counts.
+		var tagRows []string
+		_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.Review{}).
+			Where("product_id = ? AND status = ? AND experience_tags IS NOT NULL AND experience_tags <> ''", product.ID, model.ReviewStatusApproved).
+			Pluck("experience_tags", &tagRows).Error
 		tagCounts := make(map[string]int64)
-
-		for _, rev := range allApproved {
-			sumRating += int64(rev.Rating)
-			if rev.Rating >= 4 {
-				positiveCount++
+		for _, raw := range tagRows {
+			var tags []string
+			if err := json.Unmarshal([]byte(raw), &tags); err != nil {
+				continue
 			}
-
-			// Breakdown counts
-			switch rev.Rating {
-			case 5:
-				summary.RatingBreakdown.Star5++
-			case 4:
-				summary.RatingBreakdown.Star4++
-			case 3:
-				summary.RatingBreakdown.Star3++
-			case 2:
-				summary.RatingBreakdown.Star2++
-			case 1:
-				summary.RatingBreakdown.Star1++
-			}
-
-			if rev.IsVerifiedBuyer {
-				summary.VerifiedBuyersCount++
-			}
-
-			// Tag frequency
-			tags := rev.GetTagsSlice()
 			for _, t := range tags {
 				trimmed := strings.TrimSpace(t)
 				if trimmed != "" {
@@ -122,19 +140,6 @@ func (l *ReviewLogic) GetProductReviews(productSlug string, ratingFilter int, so
 				}
 			}
 		}
-
-		// Calculate percentages
-		summary.RatingBreakdown.Star5Percent = int(math.Round(float64(summary.RatingBreakdown.Star5) / float64(totalApproved) * 100))
-		summary.RatingBreakdown.Star4Percent = int(math.Round(float64(summary.RatingBreakdown.Star4) / float64(totalApproved) * 100))
-		summary.RatingBreakdown.Star3Percent = int(math.Round(float64(summary.RatingBreakdown.Star3) / float64(totalApproved) * 100))
-		summary.RatingBreakdown.Star2Percent = int(math.Round(float64(summary.RatingBreakdown.Star2) / float64(totalApproved) * 100))
-		summary.RatingBreakdown.Star1Percent = int(math.Round(float64(summary.RatingBreakdown.Star1) / float64(totalApproved) * 100))
-
-		avg := float64(sumRating) / float64(totalApproved)
-		summary.AverageRating = math.Round(avg*10) / 10
-		summary.SatisfactionRate = int(math.Round(float64(positiveCount) / float64(totalApproved) * 100))
-
-		// Sort top tags by frequency
 		type tagKV struct {
 			Tag   string
 			Count int64
@@ -146,13 +151,14 @@ func (l *ReviewLogic) GetProductReviews(productSlug string, ratingFilter int, so
 		sort.Slice(tagList, func(i, j int) bool {
 			return tagList[i].Count > tagList[j].Count
 		})
-
 		for _, item := range tagList {
-			percent := int(math.Round(float64(item.Count) / float64(totalApproved) * 100))
+			if len(summary.TopTags) >= 8 {
+				break
+			}
 			summary.TopTags = append(summary.TopTags, types.ExperienceTagSummary{
 				Tag:     item.Tag,
 				Count:   item.Count,
-				Percent: percent,
+				Percent: int(math.Round(float64(item.Count) / float64(totalApproved) * 100)),
 			})
 		}
 	} else {

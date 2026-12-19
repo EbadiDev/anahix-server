@@ -6,6 +6,7 @@ import (
 
 	"github.com/EbadiDev/anahix-server/internal/config"
 	"github.com/EbadiDev/anahix-server/internal/model"
+	"github.com/EbadiDev/anahix-server/pkg/workerlock"
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -63,6 +64,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.ExchangeRateSetting{},
 		&model.AdminUser{},
 		&model.BannedIP{},
+		&model.LoginAttempt{},
 		&model.Payment{},
 		&model.SystemSetting{},
 		&model.VirtualNumberOrder{},
@@ -94,6 +96,15 @@ func AutoMigrate(db *gorm.DB) error {
 		&model.ArticleLike{},
 		&model.ArticleView{},
 		&model.HelpGuideView{},
+		&model.SupplierSource{},
+		&model.SupplierProduct{},
+		&model.PricingRule{},
+		&model.ProductSourceBinding{},
+		&model.SupplierOrderAttempt{},
+		&model.SupplierAlert{},
+		&model.SupplierTopup{},
+		&model.FulfillmentJob{},
+		&workerlock.WorkerLease{},
 	)
 }
 

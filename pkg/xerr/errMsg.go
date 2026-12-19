@@ -8,6 +8,7 @@ var message = map[uint32]string{
 	Forbidden:           "عدم دسترسی به منبع درخواستی",
 	NotFound:            "موردی یافت نشد",
 	DatabaseError:       "خطای پایگاه داده",
+	TooManyRequests:     "تعداد درخواست‌ها بیش از حد مجاز است", 
 	ProductNotFound:     "محصول مورد نظر یافت نشد",
 	ProductInactive:     "محصول در حال حاضر غیرفعال است",
 	OutOfStock:          "موجودی این محصول به اتمام رسیده است",

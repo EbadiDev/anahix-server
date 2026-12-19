@@ -35,6 +35,7 @@ type VirtualNumberOrder struct {
 	SMSCode        string              `gorm:"size:32" json:"sms_code"`
 	SMSText        string              `gorm:"type:text" json:"sms_text"`
 	CustomerPhone  string              `gorm:"size:32" json:"customer_phone"`
+	CustomerID     *uuid.UUID          `gorm:"type:uuid;index" json:"customer_id,omitempty"`
 	ExpiresAt      time.Time           `json:"expires_at"`
 	CreatedAt      time.Time           `json:"created_at"`
 	UpdatedAt      time.Time           `json:"updated_at"`

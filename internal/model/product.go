@@ -17,21 +17,21 @@ const (
 type ProductCategory string
 
 const (
-	CategoryAILink        ProductCategory = "ai_link"        // Activation links (Gemini 18m, etc.)
-	CategoryAIAccount     ProductCategory = "ai_account"     // Ready-made accounts
+	CategoryAILink          ProductCategory = "ai_link"          // Activation links (Gemini 18m, etc.)
+	CategoryAIAccount       ProductCategory = "ai_account"       // Ready-made accounts
 	CategoryPersonalUpgrade ProductCategory = "personal_upgrade" // On-account upgrade (ChatGPT Plus on user email)
-	CategoryAPIKey        ProductCategory = "api_key"        // API keys / Credits
-	CategoryDigitalCode   ProductCategory = "digital_code"   // License / Gift cards
+	CategoryAPIKey          ProductCategory = "api_key"          // API keys / Credits
+	CategoryDigitalCode     ProductCategory = "digital_code"     // License / Gift cards
 )
 
 type Product struct {
-	ID             uuid.UUID       `gorm:"type:uuid;primaryKey" json:"id"`
-	Title          string          `gorm:"size:255;not null" json:"title"`
-	TitleFA        string          `gorm:"size:255;not null" json:"title_fa"`
-	Slug           string          `gorm:"size:120;uniqueIndex;not null" json:"slug"`
-	Description    string          `gorm:"type:text" json:"description"`
-	Category       ProductCategory `gorm:"size:50;not null;index" json:"category"`
-	DeliveryType   DeliveryType    `gorm:"size:30;not null;default:'instant'" json:"delivery_type"`
+	ID                 uuid.UUID       `gorm:"type:uuid;primaryKey" json:"id"`
+	Title              string          `gorm:"size:255;not null" json:"title"`
+	TitleFA            string          `gorm:"size:255;not null" json:"title_fa"`
+	Slug               string          `gorm:"size:120;uniqueIndex;not null" json:"slug"`
+	Description        string          `gorm:"type:text" json:"description"`
+	Category           ProductCategory `gorm:"size:50;not null;index" json:"category"`
+	DeliveryType       DeliveryType    `gorm:"size:30;not null;default:'instant'" json:"delivery_type"`
 	SLAMinMinutes      int             `gorm:"default:0" json:"sla_min_minutes"`
 	SLAMaxMinutes      int             `gorm:"default:0" json:"sla_max_minutes"`
 	SLADisplayText     string          `gorm:"size:255" json:"sla_display_text"`
@@ -40,8 +40,8 @@ type Product struct {
 	DeliveryMethodText string          `gorm:"size:255" json:"delivery_method_text"`
 
 	// Reseller pricing
-	BaseCostUSD float64 `gorm:"type:decimal(10,2);default:0" json:"base_cost_usd"`
-	PriceToman  int64   `gorm:"not null" json:"price_toman"` // In Iranian Toman (e.g. 1,450,000)
+	BaseCostUSD        float64 `gorm:"type:decimal(10,2);default:0" json:"base_cost_usd"`
+	PriceToman         int64   `gorm:"not null" json:"price_toman"` // In Iranian Toman (e.g. 1,450,000)
 	OriginalPriceToman int64   `gorm:"default:0" json:"original_price_toman"`
 	DiscountPercent    float64 `gorm:"type:decimal(5,2);default:0" json:"discount_percent"`
 
@@ -67,13 +67,19 @@ type Product struct {
 	BadgesJSON    string  `gorm:"type:text" json:"badges_json"`
 
 	// Delivery Strategy & Group Routing Engine
-	GroupTag            string `gorm:"size:80;index;default:'general'" json:"group_tag"`
-	GroupTitleFA        string `gorm:"size:120" json:"group_title_fa"`
-	DeliveryStrategy    string `gorm:"size:50;default:'auto'" json:"delivery_strategy"`
-	ExternalProvider    string `gorm:"size:50;default:'third_party_api'" json:"external_provider"`
-	ExternalProductID   int64  `gorm:"default:0;index" json:"external_product_id"`
-	ExternalProductIDStr string `gorm:"size:120;index" json:"external_product_id_str"`
-	ExternalProductName string `gorm:"size:255" json:"external_product_name"`
+	GroupTag              string     `gorm:"size:80;index;default:'general'" json:"group_tag"`
+	GroupTitleFA          string     `gorm:"size:120" json:"group_title_fa"`
+	DeliveryStrategy      string     `gorm:"size:50;default:'auto'" json:"delivery_strategy"`
+	ExternalProvider      string     `gorm:"size:50;default:'third_party_api'" json:"external_provider"`
+	ExternalProductID     int64      `gorm:"default:0;index" json:"external_product_id"`
+	ExternalProductIDStr  string     `gorm:"size:120;index" json:"external_product_id_str"`
+	ExternalProductName   string     `gorm:"size:255" json:"external_product_name"`
+	SupplierDeliveryKind  string     `gorm:"size:40" json:"supplier_delivery_kind,omitempty"`
+	SupplierWarranty      string     `gorm:"size:80" json:"supplier_warranty,omitempty"`
+	SupplierTiersJSON     string     `gorm:"type:text" json:"supplier_tiers_json,omitempty"`
+	SupplierStock         int64      `gorm:"default:0" json:"supplier_stock"`
+	SupplierShopStock     int64      `gorm:"default:0" json:"supplier_shop_stock"`
+	SupplierStockSyncedAt *time.Time `json:"supplier_stock_synced_at,omitempty"`
 
 	// Input & Delivery Payload Modes
 	RequiredCustomerInput string `gorm:"size:50;default:'none'" json:"required_customer_input"`
@@ -85,14 +91,14 @@ type Product struct {
 	PrePurchaseSnoozeDays int    `gorm:"default:7" json:"pre_purchase_snooze_days"`
 
 	// Merchandising & Stock Display Control
-	StockMode             string `gorm:"size:50;default:'auto'" json:"stock_mode"`
-	ManualStock           int    `gorm:"default:0" json:"manual_stock"`
-	OutOfStockText        string `gorm:"size:255;default:'ناموجود'" json:"out_of_stock_text"`
-	StockDisplayMode      string `gorm:"size:30;default:'show_exact'" json:"stock_display_mode"`
-	ParentCategorySlug    string `gorm:"size:100;index" json:"parent_category_slug"`
-	CategorySlug          string `gorm:"size:100;index" json:"category_slug"`
-	ShowSalesCount        bool   `gorm:"default:true" json:"show_sales_count"`
-	ShowProgress          bool   `gorm:"default:true" json:"show_progress"`
+	StockMode          string `gorm:"size:50;default:'auto'" json:"stock_mode"`
+	ManualStock        int    `gorm:"default:0" json:"manual_stock"`
+	OutOfStockText     string `gorm:"size:255;default:'ناموجود'" json:"out_of_stock_text"`
+	StockDisplayMode   string `gorm:"size:30;default:'show_exact'" json:"stock_display_mode"`
+	ParentCategorySlug string `gorm:"size:100;index" json:"parent_category_slug"`
+	CategorySlug       string `gorm:"size:100;index" json:"category_slug"`
+	ShowSalesCount     bool   `gorm:"default:true" json:"show_sales_count"`
+	ShowProgress       bool   `gorm:"default:true" json:"show_progress"`
 
 	// PDP & SEO Enhancements
 	MetaTitle       string `gorm:"size:255" json:"meta_title"`

@@ -51,6 +51,20 @@ func (l *InvoiceLogic) GetOrderInvoice(orderIDOrNo string, token string, current
 				vnQuery = vnQuery.Where("order_no = ?", orderIDOrNo)
 			}
 			if vnErr := vnQuery.First(&vnOrder).Error; vnErr == nil {
+				if !isAdmin {
+					if currentCustomerID == nil {
+						return nil, xerr.NewErrCode(xerr.OrderNotFound)
+					}
+					var cust model.Customer
+					if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", *currentCustomerID).First(&cust).Error; err != nil {
+						return nil, xerr.NewErrCode(xerr.OrderNotFound)
+					}
+					ownsVN := (vnOrder.CustomerID != nil && *vnOrder.CustomerID == cust.ID) ||
+						(vnOrder.CustomerPhone != "" && vnOrder.CustomerPhone == cust.Phone)
+					if !ownsVN {
+						return nil, xerr.NewErrCode(xerr.OrderNotFound)
+					}
+				}
 				return l.buildVirtualNumberInvoice(&vnOrder)
 			}
 			return nil, xerr.NewErrCode(xerr.OrderNotFound)
@@ -63,6 +77,9 @@ func (l *InvoiceLogic) GetOrderInvoice(orderIDOrNo string, token string, current
 	isOwner := false
 	if currentCustomerID != nil && order.CustomerID != nil && *order.CustomerID == *currentCustomerID {
 		isOwner = true
+	}
+	if !isAdmin && !tokenMatches && !isOwner {
+		return nil, xerr.NewErrCode(xerr.OrderNotFound)
 	}
 
 	// 1. Load Seller Billing Configuration from system table (category: "billing")

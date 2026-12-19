@@ -6,68 +6,138 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	xproxy "golang.org/x/net/proxy"
 )
+
+const DefaultPayPingEndpoint = "https://api.payping.ir"
+
+// PayPingConfig is the JSON stored in Payment.Config for the PayPing gateway.
+type PayPingConfig struct {
+	Token    string `json:"token"`
+	Endpoint string `json:"endpoint,omitempty"`
+	Proxy    string `json:"proxy,omitempty"`
+	Sandbox  bool   `json:"sandbox,omitempty"`
+}
+
+func ParsePayPingConfig(raw string) PayPingConfig {
+	var cfg PayPingConfig
+	_ = json.Unmarshal([]byte(raw), &cfg)
+	cfg.Token = strings.Trim(strings.TrimSpace(cfg.Token), "\"'")
+	cfg.Endpoint = strings.Trim(strings.TrimSpace(cfg.Endpoint), "\"'")
+	cfg.Proxy = strings.TrimSpace(cfg.Proxy)
+	return cfg
+}
 
 type PayPingClient struct {
 	httpClient *http.Client
 	baseURL    string
 }
 
+// NewPayPingClient creates a default PayPing v3 client.
 func NewPayPingClient() *PayPingClient {
+	return NewClientWithConfig(PayPingConfig{})
+}
+
+// NewClientWithConfig builds a PayPing v3 client with optional custom endpoint
+// and proxy (http/https/socks5). A proxy is useful when the backend is hosted
+// outside Iran but must reach PayPing.
+func NewClientWithConfig(cfg PayPingConfig) *PayPingClient {
+	endpoint := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	if endpoint == "" {
+		endpoint = DefaultPayPingEndpoint
+	}
+
+	transport := &http.Transport{}
+	if cfg.Proxy != "" {
+		if parsed, err := url.Parse(cfg.Proxy); err == nil && parsed.Host != "" {
+			switch strings.ToLower(parsed.Scheme) {
+			case "http", "https":
+				transport.Proxy = http.ProxyURL(parsed)
+			case "socks5", "socks", "socks5h":
+				var auth *xproxy.Auth
+				if parsed.User != nil {
+					pass, _ := parsed.User.Password()
+					auth = &xproxy.Auth{User: parsed.User.Username(), Password: pass}
+				}
+				dialer, derr := xproxy.SOCKS5("tcp", parsed.Host, auth, &net.Dialer{Timeout: 10 * time.Second})
+				if derr == nil {
+					transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+						return dialer.Dial(network, address)
+					}
+				}
+			}
+		}
+	}
+
 	return &PayPingClient{
-		httpClient: &http.Client{
-			Timeout: 15 * time.Second,
-		},
-		baseURL: "https://api.payping.ir/v2/pay",
+		httpClient: &http.Client{Transport: transport, Timeout: 15 * time.Second},
+		baseURL:    endpoint,
 	}
 }
 
+// PayPing v3 creation request/response
 type PayPingCreateRequest struct {
 	Amount        int64  `json:"amount"` // In Toman
 	PayerIdentity string `json:"payerIdentity,omitempty"`
 	PayerName     string `json:"payerName,omitempty"`
 	Description   string `json:"description,omitempty"`
-	ReturnUrl     string `json:"returnUrl"`
+	ReturnUrl     string `json:"returnUrl,omitempty"`
 	ClientRefId   string `json:"clientRefId,omitempty"`
+	IsReversible  bool   `json:"isReversible"`
 }
 
 type PayPingCreateResponse struct {
-	Code string `json:"code"`
+	PaymentCode   string `json:"paymentCode"`
+	Url           string `json:"url"`
+	Amount        int64  `json:"amount"`
+	PayerWage     int64  `json:"payerWage"`
+	BusinessWage  int64  `json:"businessWage"`
+	GatewayAmount int64  `json:"gatewayAmount"`
 }
 
+// PayPing v3 verify request/response
 type PayPingVerifyRequest struct {
-	Amount int64  `json:"amount"` // In Toman
-	RefId  string `json:"refId"`
+	PaymentRefId int64  `json:"paymentRefId"`
+	PaymentCode  string `json:"paymentCode"`
+	Amount       int64  `json:"amount"`
 }
 
 type PayPingVerifyResponse struct {
-	CardNumber  string `json:"cardNumber,omitempty"`
-	CardHashPan string `json:"cardHashPan,omitempty"`
+	Amount        int64  `json:"amount"`
+	CardNumber    string `json:"cardNumber,omitempty"`
+	CardHashPan   string `json:"cardHashPan,omitempty"`
+	ClientRefId   string `json:"clientRefId,omitempty"`
+	PaymentRefId  int64  `json:"paymentRefId,omitempty"`
+	Code          string `json:"code,omitempty"`
+	PayedDate     string `json:"payedDate,omitempty"`
+	PayerWage     int64  `json:"payerWage,omitempty"`
+	BusinessWage  int64  `json:"businessWage,omitempty"`
+	GatewayAmount int64  `json:"gatewayAmount,omitempty"`
 }
 
-// RequestPayment creates an IPG payment token and returns the redirect URL
+// RequestPayment creates a PayPing v3 payment and returns (paymentCode, redirectURL, err).
 func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req PayPingCreateRequest) (code string, redirectURL string, err error) {
-	token = strings.TrimSpace(token)
+	token = strings.Trim(strings.TrimSpace(token), "\"'")
 	if token == "" {
-		// Mock/Sandbox auto-approval code for testing when token is not configured
-		mockCode := fmt.Sprintf("mock_pp_%d", time.Now().UnixNano())
-		return mockCode, fmt.Sprintf("/payment/callback/payping?code=%s&clientrefid=%s&refid=SIMULATED_REF_%d", mockCode, req.ClientRefId, time.Now().Unix()), nil
+		return "", "", fmt.Errorf("درگاه پرداخت پی‌پینگ پیکربندی نشده است (توکن خالی است)")
 	}
 
-	url := c.baseURL
 	reqBody, err := json.Marshal(req)
 	if err != nil {
 		return "", "", fmt.Errorf("خطا در سریال‌سازی درخواست پی‌پینگ: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(reqBody))
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/v3/pay"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
 		return "", "", fmt.Errorf("خطا در ساخت درخواست پی‌پینگ: %w", err)
 	}
-
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 
@@ -77,9 +147,8 @@ func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req Pa
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != 201 {
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return "", "", fmt.Errorf("پاسخ ناموفق پی‌پینگ (%d): %s", resp.StatusCode, string(bodyBytes))
 	}
 
@@ -87,57 +156,55 @@ func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req Pa
 	if err := json.Unmarshal(bodyBytes, &resData); err != nil {
 		return "", "", fmt.Errorf("خطا در پردازش پاسخ پی‌پینگ: %w", err)
 	}
-
-	if resData.Code == "" {
-		return "", "", fmt.Errorf("شناسه پرداخت از پی‌پینگ دریافت نشد")
+	if resData.PaymentCode == "" || resData.Url == "" {
+		return "", "", fmt.Errorf("شناسه یا آدرس پرداخت از پی‌پینگ دریافت نشد")
 	}
-
-	gotoURL := fmt.Sprintf("https://api.payping.ir/v2/pay/gotoipg/%s", resData.Code)
-	return resData.Code, gotoURL, nil
+	return resData.PaymentCode, resData.Url, nil
 }
 
-// VerifyPayment checks and validates the payment against PayPing verify endpoint
-func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req PayPingVerifyRequest) (*PayPingVerifyResponse, error) {
-	token = strings.TrimSpace(token)
-	if token == "" || strings.HasPrefix(req.RefId, "SIMULATED_") {
-		// Mock verify for sandbox / local development
-		return &PayPingVerifyResponse{
-			CardNumber:  "603799******1234",
-			CardHashPan: "MOCK_HASH_PAN_SUCCESS",
-		}, nil
+// VerifyPayment verifies a v3 payment with PayPing. It returns the parsed
+// response and the raw HTTP status so callers can treat 202/502 (processing)
+// and 409 (already verified, code 110) as acceptable idempotent outcomes.
+func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req PayPingVerifyRequest) (*PayPingVerifyResponse, int, error) {
+	token = strings.Trim(strings.TrimSpace(token), "\"'")
+	if token == "" {
+		return nil, 0, fmt.Errorf("درگاه پرداخت پی‌پینگ پیکربندی نشده است (توکن خالی است)")
+	}
+	if req.PaymentRefId <= 0 {
+		return nil, 0, fmt.Errorf("شناسه پیگیری تراکنش نامعتبر است")
+	}
+	if strings.TrimSpace(req.PaymentCode) == "" {
+		return nil, 0, fmt.Errorf("کد پرداخت پی‌پینگ نامعتبر است")
 	}
 
-	url := fmt.Sprintf("%s/verify", c.baseURL)
 	reqBody, err := json.Marshal(req)
 	if err != nil {
-		return nil, fmt.Errorf("خطا در سریال‌سازی درخواست تایید پی‌پینگ: %w", err)
+		return nil, 0, fmt.Errorf("خطا در سریال‌سازی درخواست تایید پی‌پینگ: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(reqBody))
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/v3/pay/verify"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
 	if err != nil {
-		return nil, fmt.Errorf("خطا در ساخت درخواست تایید پی‌پینگ: %w", err)
+		return nil, 0, fmt.Errorf("خطا در ساخت درخواست تایید پی‌پینگ: %w", err)
 	}
-
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("خطا در تماس با تاییدیه پی‌پینگ: %w", err)
+		return nil, 0, fmt.Errorf("خطا در تماس با تاییدیه پی‌پینگ: %w", err)
 	}
 	defer resp.Body.Close()
 
-	bodyBytes, _ := io.ReadAll(resp.Body)
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("تایید پرداخت توسط پی‌پینگ انجام نشد (%d): %s", resp.StatusCode, string(bodyBytes))
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	status := resp.StatusCode
+	if status != http.StatusOK {
+		return nil, status, fmt.Errorf("تایید پرداخت توسط پی‌پینگ انجام نشد (%d): %s", status, string(bodyBytes))
 	}
 
 	var verifyRes PayPingVerifyResponse
 	if err := json.Unmarshal(bodyBytes, &verifyRes); err != nil {
-		// Success status without cardNumber body is still valid in PayPing v2
-		return &PayPingVerifyResponse{}, nil
+		return nil, status, fmt.Errorf("خطا در پردازش پاسخ تایید پی‌پینگ: %w", err)
 	}
-
-	return &verifyRes, nil
+	return &verifyRes, status, nil
 }

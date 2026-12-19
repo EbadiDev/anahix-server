@@ -127,7 +127,7 @@ func (l *TicketAdminLogic) GetTicketDetail(ticketIDStr string) (*types.TicketDet
 
 	msgDTOs := make([]types.TicketMessageDTO, 0, len(messages))
 	for _, m := range messages {
-		msgDTOs = append(msgDTOs, toAdminTicketMessageDTO(&m))
+		msgDTOs = append(msgDTOs, toAdminTicketMessageDTO(&m, ticketSigningSecret(l.svcCtx)))
 	}
 
 	return &types.TicketDetailResponse{
@@ -157,7 +157,7 @@ func (l *TicketAdminLogic) ReplyTicket(ticketIDStr string, req *types.AdminReply
 		atts = append(atts, model.TicketAttachment{
 			ID:       a.ID,
 			FileName: a.FileName,
-			FileURL:  a.FileURL,
+			FileURL:  upload.NormalizeTicketURL(a.FileURL),
 			FileSize: a.FileSize,
 			MimeType: a.MimeType,
 			IsImage:  a.IsImage,
@@ -233,7 +233,7 @@ func (l *TicketAdminLogic) ReplyTicket(ticketIDStr string, req *types.AdminReply
 		CreatedAt:     now,
 	})
 
-	dto := toAdminTicketMessageDTO(&msg)
+	dto := toAdminTicketMessageDTO(&msg, ticketSigningSecret(l.svcCtx))
 	return &dto, nil
 }
 
@@ -330,7 +330,11 @@ func (l *TicketAdminLogic) DeleteTicket(ticketIDStr string, adminUsername string
 
 // UploadAttachment handles file uploads for admin replies
 func (l *TicketAdminLogic) UploadAttachment(fileHeader *multipart.FileHeader) (*types.UploadAttachmentResponse, error) {
-	return upload.SaveTicketAttachment(fileHeader)
+	resp, err := upload.SaveTicketAttachment(fileHeader)
+	if err != nil {
+		return nil, err
+	}
+	return upload.SignedTicketResponse(resp, ticketSigningSecret(l.svcCtx), 12*time.Hour), nil
 }
 
 // Helpers
@@ -361,13 +365,13 @@ func toAdminTicketItemDTO(t *model.Ticket, msgCount int) types.TicketItemDTO {
 	}
 }
 
-func toAdminTicketMessageDTO(m *model.TicketMessage) types.TicketMessageDTO {
+func toAdminTicketMessageDTO(m *model.TicketMessage, signingSecret string) types.TicketMessageDTO {
 	var atts []types.TicketAttachmentDTO
 	for _, a := range m.Attachments {
 		atts = append(atts, types.TicketAttachmentDTO{
 			ID:       a.ID,
 			FileName: a.FileName,
-			FileURL:  a.FileURL,
+			FileURL:  upload.SignTicketURL(a.FileURL, signingSecret, 12*time.Hour),
 			FileSize: a.FileSize,
 			MimeType: a.MimeType,
 			IsImage:  a.IsImage,
@@ -388,4 +392,11 @@ func toAdminTicketMessageDTO(m *model.TicketMessage) types.TicketMessageDTO {
 		IsInternal:  m.IsInternal,
 		CreatedAt:   m.CreatedAt,
 	}
+}
+
+func ticketSigningSecret(svcCtx *svc.ServiceContext) string {
+	if svcCtx != nil && svcCtx.Config != nil {
+		return svcCtx.Config.JWT.AccessSecret
+	}
+	return ""
 }

@@ -26,14 +26,23 @@ func NewCatalogLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CatalogLo
 	}
 }
 
-func (l *CatalogLogic) ListProducts(search string) ([]types.ProductListItem, error) {
+func (l *CatalogLogic) ListProducts(search string, page, pageSize int) ([]types.ProductListItem, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 500
+	}
+	if pageSize > 500 {
+		pageSize = 500
+	}
 	var products []model.Product
 	db := l.svcCtx.DB.WithContext(l.ctx).Where("is_active = ?", true)
 	if strings.TrimSpace(search) != "" {
 		s := "%" + strings.TrimSpace(search) + "%"
 		db = db.Where("title_fa LIKE ? OR title LIKE ? OR group_tag LIKE ? OR slug LIKE ?", s, s, s, s)
 	}
-	err := db.Order("created_at desc").Find(&products).Error
+	err := db.Order("created_at desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&products).Error
 	if err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
@@ -108,43 +117,46 @@ func (l *CatalogLogic) ListProducts(search string) ([]types.ProductListItem, err
 		}
 
 		result[i] = types.ProductListItem{
-			ID:                  p.ID.String(),
-			Title:               p.Title,
-			TitleFA:             p.TitleFA,
-			Slug:                p.Slug,
-			Category:            string(p.Category),
-			DeliveryType:        string(p.DeliveryType),
-			PriceToman:          p.PriceToman,
-			BaseCostUSD:         p.BaseCostUSD,
-			SLAMinMinutes:       p.SLAMinMinutes,
-			SLAMaxMinutes:       p.SLAMaxMinutes,
-			SLADisplayText:      p.SLADisplayText,
-			OperatingHours:      p.OperatingHours,
-			WarrantyText:        p.WarrantyText,
-			DeliveryMethodText:  p.DeliveryMethodText,
-			IconURL:             p.IconURL,
-			BannerURL:           p.BannerURL,
-			ImageURL:            p.ImageURL,
-			IsFlashSale:         p.IsFlashSale,
-			FlashSalePriceToman: p.FlashSalePriceToman,
-			FlashSaleEndAt:      flashSaleEndStr,
-			FlashSaleStock:      p.FlashSaleStock,
-			FlashSaleSold:       p.FlashSaleSold,
-			OriginalPriceToman:  origPrice,
-			DiscountPercent:     discountPercent,
-			IsBestSeller:        p.IsBestSeller,
-			IsFeatured:          p.IsFeatured,
-			RatingAverage:       p.RatingAverage,
-			SalesCount:          p.SalesCount,
-			BadgesJSON:          p.BadgesJSON,
-			AvailableStock:      availableStock,
-			IsActive:            p.IsActive,
-			GroupTag:            p.GroupTag,
-			GroupTitleFA:        p.GroupTitleFA,
-			StockDisplayMode:    p.StockDisplayMode,
-			StockMode:           p.StockMode,
-			OutOfStockText:      outOfStockText,
-			Features:            features,
+			ID:                   p.ID.String(),
+			Title:                p.Title,
+			TitleFA:              p.TitleFA,
+			Slug:                 p.Slug,
+			Category:             string(p.Category),
+			DeliveryType:         string(p.DeliveryType),
+			PriceToman:           p.PriceToman,
+			SLAMinMinutes:        p.SLAMinMinutes,
+			SLAMaxMinutes:        p.SLAMaxMinutes,
+			SLADisplayText:       p.SLADisplayText,
+			OperatingHours:       p.OperatingHours,
+			WarrantyText:         p.WarrantyText,
+			DeliveryMethodText:   p.DeliveryMethodText,
+			SupplierDeliveryKind: p.SupplierDeliveryKind,
+			SupplierWarranty:     p.SupplierWarranty,
+			SupplierTiersJSON:    p.SupplierTiersJSON,
+			SupplierStock:        p.SupplierStock,
+			IconURL:              p.IconURL,
+			BannerURL:            p.BannerURL,
+			ImageURL:             p.ImageURL,
+			IsFlashSale:          p.IsFlashSale,
+			FlashSalePriceToman:  p.FlashSalePriceToman,
+			FlashSaleEndAt:       flashSaleEndStr,
+			FlashSaleStock:       p.FlashSaleStock,
+			FlashSaleSold:        p.FlashSaleSold,
+			OriginalPriceToman:   origPrice,
+			DiscountPercent:      discountPercent,
+			IsBestSeller:         p.IsBestSeller,
+			IsFeatured:           p.IsFeatured,
+			RatingAverage:        p.RatingAverage,
+			SalesCount:           p.SalesCount,
+			BadgesJSON:           p.BadgesJSON,
+			AvailableStock:       availableStock,
+			IsActive:             p.IsActive,
+			GroupTag:             p.GroupTag,
+			GroupTitleFA:         p.GroupTitleFA,
+			StockDisplayMode:     p.StockDisplayMode,
+			StockMode:            p.StockMode,
+			OutOfStockText:       outOfStockText,
+			Features:             features,
 		}
 	}
 
@@ -259,43 +271,46 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 	detail := &types.ProductDetail{
 
 		ProductListItem: types.ProductListItem{
-			ID:                  p.ID.String(),
-			Title:               p.Title,
-			TitleFA:             p.TitleFA,
-			Slug:                p.Slug,
-			Category:            string(p.Category),
-			DeliveryType:        string(p.DeliveryType),
-			PriceToman:          p.PriceToman,
-			BaseCostUSD:         p.BaseCostUSD,
-			SLAMinMinutes:       p.SLAMinMinutes,
-			SLAMaxMinutes:       p.SLAMaxMinutes,
-			SLADisplayText:      p.SLADisplayText,
-			OperatingHours:      p.OperatingHours,
-			WarrantyText:        p.WarrantyText,
-			DeliveryMethodText:  p.DeliveryMethodText,
-			IconURL:             p.IconURL,
-			BannerURL:           p.BannerURL,
-			ImageURL:            p.ImageURL,
-			IsFlashSale:         p.IsFlashSale,
-			FlashSalePriceToman: p.FlashSalePriceToman,
-			FlashSaleEndAt:      detailFlashSaleEnd,
-			FlashSaleStock:      p.FlashSaleStock,
-			FlashSaleSold:       p.FlashSaleSold,
-			OriginalPriceToman:  detailOrigPrice,
-			DiscountPercent:     detailDiscountPercent,
-			IsBestSeller:        p.IsBestSeller,
-			IsFeatured:          p.IsFeatured,
-			RatingAverage:       p.RatingAverage,
-			SalesCount:          p.SalesCount,
-			BadgesJSON:          p.BadgesJSON,
-			AvailableStock:      availableStock,
-			IsActive:            p.IsActive,
-			GroupTag:            p.GroupTag,
-			GroupTitleFA:        p.GroupTitleFA,
-			StockDisplayMode:    p.StockDisplayMode,
-			StockMode:           p.StockMode,
-			OutOfStockText:      outOfStockText,
-			Features:            features,
+			ID:                   p.ID.String(),
+			Title:                p.Title,
+			TitleFA:              p.TitleFA,
+			Slug:                 p.Slug,
+			Category:             string(p.Category),
+			DeliveryType:         string(p.DeliveryType),
+			PriceToman:           p.PriceToman,
+			SLAMinMinutes:        p.SLAMinMinutes,
+			SLAMaxMinutes:        p.SLAMaxMinutes,
+			SLADisplayText:       p.SLADisplayText,
+			OperatingHours:       p.OperatingHours,
+			WarrantyText:         p.WarrantyText,
+			DeliveryMethodText:   p.DeliveryMethodText,
+			SupplierDeliveryKind: p.SupplierDeliveryKind,
+			SupplierWarranty:     p.SupplierWarranty,
+			SupplierTiersJSON:    p.SupplierTiersJSON,
+			SupplierStock:        p.SupplierStock,
+			IconURL:              p.IconURL,
+			BannerURL:            p.BannerURL,
+			ImageURL:             p.ImageURL,
+			IsFlashSale:          p.IsFlashSale,
+			FlashSalePriceToman:  p.FlashSalePriceToman,
+			FlashSaleEndAt:       detailFlashSaleEnd,
+			FlashSaleStock:       p.FlashSaleStock,
+			FlashSaleSold:        p.FlashSaleSold,
+			OriginalPriceToman:   detailOrigPrice,
+			DiscountPercent:      detailDiscountPercent,
+			IsBestSeller:         p.IsBestSeller,
+			IsFeatured:           p.IsFeatured,
+			RatingAverage:        p.RatingAverage,
+			SalesCount:           p.SalesCount,
+			BadgesJSON:           p.BadgesJSON,
+			AvailableStock:       availableStock,
+			IsActive:             p.IsActive,
+			GroupTag:             p.GroupTag,
+			GroupTitleFA:         p.GroupTitleFA,
+			StockDisplayMode:     p.StockDisplayMode,
+			StockMode:            p.StockMode,
+			OutOfStockText:       outOfStockText,
+			Features:             features,
 		},
 		Description:      p.Description,
 		Instructions:     p.Instructions,
@@ -351,7 +366,6 @@ func defaultPlansForProduct(p *model.Product) []types.ProductPlan {
 			DurationText:       "۱ ماهه",
 			PriceToman:         basePrice,
 			OriginalPriceToman: originalBase,
-			BaseCostUSD:        p.BaseCostUSD,
 			Badge:              "محبوب‌ترین",
 			IsDefault:          true,
 			DeliveryType:       deliveryStr,
@@ -368,7 +382,6 @@ func defaultPlansForProduct(p *model.Product) []types.ProductPlan {
 			DurationText:       "۳ ماهه",
 			PriceToman:         threeMonthPrice,
 			OriginalPriceToman: threeMonthOrig,
-			BaseCostUSD:        p.BaseCostUSD * 2.8,
 			Badge:              "تخفیف ویژه",
 			IsDefault:          false,
 			DeliveryType:       deliveryStr,
@@ -385,7 +398,6 @@ func defaultPlansForProduct(p *model.Product) []types.ProductPlan {
 			DurationText:       "۱ ساله",
 			PriceToman:         oneYearPrice,
 			OriginalPriceToman: oneYearOrig,
-			BaseCostUSD:        p.BaseCostUSD * 9.5,
 			Badge:              "بیشترین تخفیف",
 			IsDefault:          false,
 			DeliveryType:       deliveryStr,
@@ -507,7 +519,7 @@ func defaultGuideForProduct(p *model.Product) []types.ActivationStep {
 			Title:       "ثبت مشخصات اکانت و پرداخت",
 			Description: "پلن مورد نظر را انتخاب و ایمیل و پسورد اکانت خود را در کادرهای امن ثبت سفارش وارد کنید.",
 			Icon:        "credit-card",
-			Tip:         "اطلاعات شما با الگوریتم AES-256 رمزنگاری شده و غیرقابل نفوذ است.",
+			Tip:         "اطلاعات حساب فقط برای انجام سفارش استفاده می‌شود.",
 		},
 		{
 			StepNumber:  2,
@@ -525,8 +537,8 @@ func defaultGuideForProduct(p *model.Product) []types.ActivationStep {
 		},
 		{
 			StepNumber:  4,
-			Title:       "اتمام کار و پاکسازی کامل رمزها (Zeroize)",
-			Description: "اشتراک شما ارتقا یافته و رمز عبور وارد شده بلافاصله برای همیشه از سیستم امحا می‌شود.",
+			Title:       "اتمام کار و تکمیل سفارش",
+			Description: "اشتراک شما ارتقا یافته و فرآیند سفارش تکمیل می‌شود.",
 			Icon:        "sparkles",
 			Tip:         "اکانت شخصی شما اکنون آماده استفاده با دسترسی‌های حرفه‌ای است.",
 		},
@@ -550,8 +562,8 @@ func defaultFaqsForProduct(p *model.Product) []types.ProductFAQ {
 				Answer:   "برای عبور از تحریم‌های منطقه‌ای شرکت OpenAI، استفاده از DNS شکن (178.22.122.100) یا الکترو و همچنین آی‌پی‌های ثابت غیر از ایران پیشنهاد می‌شود.",
 			},
 			{
-				Question: "پروتکل نابودسازی رمز (Zeroize) چیست و چطور امنیت من حفظ می‌شود؟",
-				Answer:   "کلمه عبور وارد شده در سیستم رمزنگاری شده و اپراتور تنها جهت انجام تراکنش ارتقا به آن دسترسی دارد. به محض فشردن کلید تایید نهایی سفارش، رمز برای همیشه از پایگاه داده حذف می‌گردد.",
+				Question: "اطلاعات حساب کاربری من چگونه مدیریت می‌شود؟",
+				Answer:   "اطلاعات حساب فقط برای انجام سفارش توسط تیم پشتیبانی استفاده می‌شود و پس از تکمیل سفارش نگهداری نمی‌شود.",
 			},
 		}
 	}
@@ -592,4 +604,3 @@ func defaultFaqsForProduct(p *model.Product) []types.ProductFAQ {
 		},
 	}
 }
-

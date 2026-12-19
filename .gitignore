@@ -35,3 +35,24 @@ uploads/**
 # OS
 .DS_Store
 Thumbs.db
+
+# Generated secrets / local production env
+etc/secrets.env
+*.secrets.env
+etc/*.env
+!etc/production.env.example
+.env.*
+
+# Backups & dumps
+backups/
+*.dump
+*.bak
+*.sql.gz
+
+# Logs
+*.log
+logs/
+
+# SQLite journals
+*.db-shm
+*.db-wal

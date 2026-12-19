@@ -9,12 +9,13 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
 
 const (
-	BaseURL = "https://api.sms.ir/v1"
+	BaseURL        = "https://api.sms.ir/v1"
 	DefaultTimeout = 10 * time.Second
 )
 
@@ -75,17 +76,22 @@ type BulkResultData struct {
 }
 
 type MessageStatusData struct {
-	MessageID        int64    `json:"messageId"`
-	Mobile           int64    `json:"mobile"`
-	MessageText      string   `json:"messageText"`
-	SendDateTime     int64    `json:"sendDateTime"`
-	LineNumber       int64    `json:"lineNumber"`
-	Cost             float64  `json:"cost"`
-	DeliveryState    *int     `json:"deliveryState"`
-	DeliveryDateTime *int64   `json:"deliveryDateTime"`
+	MessageID        int64   `json:"messageId"`
+	Mobile           int64   `json:"mobile"`
+	MessageText      string  `json:"messageText"`
+	SendDateTime     int64   `json:"sendDateTime"`
+	LineNumber       int64   `json:"lineNumber"`
+	Cost             float64 `json:"cost"`
+	DeliveryState    *int    `json:"deliveryState"`
+	DeliveryDateTime *int64  `json:"deliveryDateTime"`
 }
 
 // NormalizeMobile ensures mobile starts with 09 or standard 11-digit Iranian format
+func isProductionEnv() bool {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
+	return env == "production" || env == "prod"
+}
+
 func NormalizeMobile(mobile string) string {
 	m := strings.TrimSpace(mobile)
 	m = strings.ReplaceAll(m, " ", "")
@@ -111,13 +117,12 @@ func (c *Client) SendPattern(ctx context.Context, apiKey string, mobile string, 
 		return nil, ErrTemplateMissing
 	}
 
-	// Development / Mock fallback if no API key is provided
-	if strings.TrimSpace(apiKey) == "" {
-		var paramStrs []string
-		for _, p := range parameters {
-			paramStrs = append(paramStrs, fmt.Sprintf("%s=%s", p.Name, p.Value))
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		if isProductionEnv() {
+			return nil, ErrEmptyAPIKey
 		}
-		log.Printf("📱 [SMS.ir SIMULATOR] Sent Pattern SMS to [%s] (Template: %d, Params: %s)", normMobile, templateID, strings.Join(paramStrs, ", "))
+		// Development fallback: succeed without logging OTP parameters.
 		return &VerifyResultData{
 			MessageID: time.Now().Unix(),
 			Cost:      1.0,
@@ -182,8 +187,11 @@ func (c *Client) SendVerify(ctx context.Context, apiKey string, mobile string, t
 
 // SendBulk dispatches text SMS to multiple recipients
 func (c *Client) SendBulk(ctx context.Context, apiKey string, lineNumber int64, message string, mobiles []string) (*BulkResultData, error) {
-	if strings.TrimSpace(apiKey) == "" {
-		log.Printf("📱 [SMS.ir SIMULATOR] Sent Bulk Text to %d numbers: %s", len(mobiles), message)
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		if isProductionEnv() {
+			return nil, ErrEmptyAPIKey
+		}
 		return &BulkResultData{
 			PackID:     "simulated-pack-id",
 			MessageIDs: []int64{time.Now().Unix()},

@@ -13,6 +13,7 @@ import (
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ReferralLogic struct {
@@ -135,35 +136,39 @@ func (l *ReferralLogic) GetReferralStats(customerPhone string) (*types.ReferralS
 }
 
 func (l *ReferralLogic) TransferToWallet(customerPhone string) (*types.TransferCommissionResponse, error) {
-	var customer model.Customer
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("phone = ?", customerPhone).First(&customer).Error; err != nil {
-		return nil, xerr.NewErrMsg("کاربر یافت نشد")
-	}
-
-	if customer.ReferralBalanceToman <= 0 {
-		return nil, xerr.NewErrMsg("موجودی کمیسیون قابل انتقال صفر است")
-	}
-
-	transferAmount := customer.ReferralBalanceToman
-
+	var result *types.TransferCommissionResponse
 	err := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
-		// 1. Deduct referral balance and add to main balance
-		if err := tx.Model(&customer).Updates(map[string]interface{}{
-			"balance_toman":          customer.BalanceToman + transferAmount,
-			"referral_balance_toman": 0,
-		}).Error; err != nil {
-			return err
+		var customer model.Customer
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("phone = ? AND is_active = ?", customerPhone, true).First(&customer).Error; err != nil {
+			return xerr.NewErrMsg("کاربر یافت نشد")
 		}
 
-		// 2. Mark confirmed commissions as TRANSFERRED_TO_WALLET
+		if customer.ReferralBalanceToman <= 0 {
+			return xerr.NewErrMsg("موجودی کمیسیون قابل انتقال صفر است")
+		}
+		transferAmount := customer.ReferralBalanceToman
+
+		res := tx.Model(&model.Customer{}).
+			Where("id = ? AND referral_balance_toman >= ?", customer.ID, transferAmount).
+			Updates(map[string]interface{}{
+				"balance_toman":          gorm.Expr("balance_toman + ?", transferAmount),
+				"referral_balance_toman": gorm.Expr("referral_balance_toman - ?", transferAmount),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return xerr.NewErrMsg("انتقال کمیسیون هم‌زمان انجام شد؛ لطفاً مجدداً تلاش کنید")
+		}
+
 		if err := tx.Model(&model.ReferralCommission{}).
 			Where("referrer_customer_id = ? AND status = ?", customer.ID, model.CommissionConfirmed).
 			Update("status", model.CommissionTransferredToWallet).Error; err != nil {
 			return err
 		}
 
-		// 3. Record in financial transaction ledger
-		txNum := fmt.Sprintf("TX-REF-%d", time.Now().UnixNano()/1e6)
+		txNum := fmt.Sprintf("TX-REF-%d-%s", time.Now().UnixNano(), uuid.New().String()[:6])
 		ledgerTx := model.Transaction{
 			ID:                uuid.New(),
 			TransactionNumber: txNum,
@@ -181,16 +186,18 @@ func (l *ReferralLogic) TransferToWallet(customerPhone string) (*types.TransferC
 			return err
 		}
 
+		result = &types.TransferCommissionResponse{
+			TransferredToman: transferAmount,
+			NewBalanceToman:  customer.BalanceToman + transferAmount,
+			Message:          fmt.Sprintf("مبلغ %d تومان کمیسیون با موفقیت به کیف پول منتقل گردید", transferAmount),
+		}
 		return nil
 	})
-
 	if err != nil {
+		if codeErr, ok := err.(*xerr.CodeError); ok {
+			return nil, codeErr
+		}
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
-
-	return &types.TransferCommissionResponse{
-		TransferredToman: transferAmount,
-		NewBalanceToman:  customer.BalanceToman,
-		Message:          fmt.Sprintf("مبلغ %d تومان کمیسیون با موفقیت به کیف پول منتقل گردید", transferAmount),
-	}, nil
+	return result, nil
 }

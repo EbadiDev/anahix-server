@@ -2,20 +2,32 @@ package cmd
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/EbadiDev/anahix-server/initialize"
+	"github.com/EbadiDev/anahix-server/initialize/migrate"
+	"github.com/EbadiDev/anahix-server/internal/bootstrap"
 	"github.com/EbadiDev/anahix-server/internal/config"
 	"github.com/EbadiDev/anahix-server/internal/handler"
+	adminlogic "github.com/EbadiDev/anahix-server/internal/logic/admin"
+	"github.com/EbadiDev/anahix-server/internal/logic/provider/fulfillment"
+	"github.com/EbadiDev/anahix-server/internal/logic/public"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
+	"github.com/EbadiDev/anahix-server/pkg/crypto"
 	"github.com/EbadiDev/anahix-server/pkg/orm"
+	"github.com/EbadiDev/anahix-server/pkg/secretstore"
+	"github.com/EbadiDev/anahix-server/pkg/workerlock"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -43,6 +55,14 @@ func runServer() {
 	if err != nil {
 		log.Fatalf("Failed to load config from %s: %v", configPath, err)
 	}
+	if err := cfg.ValidateForProduction(); err != nil {
+		log.Fatalf("Invalid production configuration: %v", err)
+	}
+	if v, vErr := crypto.NewVault(cfg.Vault.MasterKey); vErr == nil {
+		secretstore.SetVault(v)
+	} else {
+		log.Fatalf("Failed to initialize vault: %v", vErr)
+	}
 
 	// Initialize DB (Postgres connection with fallback to SQLite for local development if Postgres not reachable)
 	db, err := orm.InitPostgres(cfg.Postgres, cfg.Server.Debug)
@@ -54,21 +74,45 @@ func runServer() {
 		}
 		db = localDB
 	} else {
-		// Run auto migrations on Postgres
-		if err := orm.AutoMigrate(db); err != nil {
-			log.Fatalf("Database migration failed: %v", err)
+		// Run auto migrations on Postgres unless deployment runs `migrate` separately.
+		if os.Getenv("DISABLE_AUTO_MIGRATE") != "true" {
+			if err := migrate.RunSchemaMigrations(db); err != nil {
+				log.Fatalf("Database migration failed: %v", err)
+			}
+		} else {
+			log.Println("ℹ️ AutoMigrate skipped (DISABLE_AUTO_MIGRATE=true)")
 		}
 	}
+
+	// Database connection pool limits for production stability
+	if sqlDB, poolErr := db.DB(); poolErr == nil {
+		sqlDB.SetMaxOpenConns(50)
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
+		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
+	}
+
+	// Encrypt legacy plaintext gateway/system secrets at rest
+	encryptExistingSecrets(db)
 
 	// Run ArchNet-style migrations and initial database seeders
 	initialize.StartInitDatabase(db)
 
 	// Seed default admin and sample products if table is empty
-	seedInitialData(db)
+	seedInitialData(db, cfg.Server.Debug || strings.EqualFold(os.Getenv("SEED_DEMO_DATA"), "true"))
 
 	svcCtx, err := svc.NewServiceContext(cfg, db)
 	if err != nil {
 		log.Fatalf("Failed to initialize ServiceContext: %v", err)
+	}
+
+	bootstrap.EnsureInitToken(db)
+
+	reaperCtx, stopReaper := context.WithCancel(context.Background())
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("RUN_BACKGROUND_WORKERS")), "false") {
+		instanceID := fmt.Sprintf("%s-%d-%d", hostnameOrLocal(), os.Getpid(), time.Now().UnixNano())
+		go runExpiryReaper(reaperCtx, svcCtx, instanceID)
+		go runCatalogSync(reaperCtx, svcCtx, instanceID)
 	}
 
 	if !cfg.Server.Debug {
@@ -76,12 +120,17 @@ func runServer() {
 	}
 
 	router := gin.Default()
+	_ = router.SetTrustedProxies(nil)
 	handler.RegisterRoutes(router, svcCtx)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: router,
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       120 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
@@ -97,6 +146,7 @@ func runServer() {
 	<-quit
 
 	log.Println("🛑 Shutting down Anahix server...")
+	stopReaper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -106,80 +156,99 @@ func runServer() {
 	log.Println("👋 Anahix server exited cleanly.")
 }
 
-func seedInitialData(db *gorm.DB) {
-	// Seed Admin
-	var adminCount int64
-	db.Model(&model.AdminUser{}).Count(&adminCount)
-	if adminCount == 0 {
-		admin := model.AdminUser{
-			ID:       uuid.New(),
-			Username: "admin",
-			FullName: "مدیر کل آناهیکس",
-			Role:     model.RoleSuperAdmin,
-			IsActive: true,
-		}
-		_ = admin.SetPassword("admin123456")
-		db.Create(&admin)
-		log.Println("🌱 Created initial admin user: 'admin' (password: 'admin123456')")
+// seedBootstrapAdmin creates the initial admin Customer (email + password)
+// only when no active admin customer exists. Admin accounts live in the same
+// customers table as regular users so there is a single unified login.
+func seedBootstrapAdmin(db *gorm.DB) {
+	var activeAdmins int64
+	if err := db.Model(&model.Customer{}).Where("is_admin = ? AND is_active = ?", true, true).Count(&activeAdmins).Error; err != nil {
+		log.Printf("⚠️ [Bootstrap] Failed to count admin customers: %v", err)
+		return
+	}
+	if activeAdmins > 0 {
+		return
 	}
 
-	// Ensure system owner email and phone are granted admin status and profile is fully seeded with avatar
-	var yasinCustomer model.Customer
-	if err := db.Where("LOWER(email) = LOWER(?) OR phone = ?", "yasinnasiry18@gmail.com", "09187456325").First(&yasinCustomer).Error; err != nil {
-		yasinCustomer = model.Customer{
-			ID:            uuid.New(),
-			Phone:         "09187456325",
-			Email:         "yasinnasiry18@gmail.com",
-			FirstName:     "محمد یاسین",
-			LastName:      "نصیری",
-			FullName:      "محمد یاسین نصیری",
-			AvatarURL:     "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
-			IsAdmin:       true,
-			EmailVerified: true,
-			PhoneVerified: true,
-			IsActive:      true,
-			Tier:          "vip",
-			ReferralCode:  "YASIN2026",
-			BalanceToman:  5000000,
-		}
-		_ = yasinCustomer.SetPassword("Yasin@2026")
-		db.Create(&yasinCustomer)
-		log.Println("🌱 Created initial customer profile for 'محمد یاسین نصیری' with avatar")
-	} else {
-		if yasinCustomer.AvatarURL == "" {
-			yasinCustomer.AvatarURL = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80"
-		}
-		if yasinCustomer.FullName == "" || yasinCustomer.FullName == "کاربر بدون نام" {
-			yasinCustomer.FullName = "محمد یاسین نصیری"
-			yasinCustomer.FirstName = "محمد یاسین"
-			yasinCustomer.LastName = "نصیری"
-		}
-		_ = yasinCustomer.SetPassword("Yasin@2026")
-		yasinCustomer.IsAdmin = true
-		yasinCustomer.EmailVerified = true
-		yasinCustomer.IsActive = true
-		db.Save(&yasinCustomer)
-		log.Println("🔑 Verified admin customer profile for 'محمد یاسین نصیری'")
+	email := strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_BOOTSTRAP_EMAIL")))
+	if email == "" {
+		email = "admin@anahix.ir"
 	}
-	db.Model(&model.Customer{}).Where("phone = ?", "09928376377").Update("is_admin", true)
+	if !strings.Contains(email, "@") {
+		log.Printf("❌ [Bootstrap] ADMIN_BOOTSTRAP_EMAIL must be a valid email address")
+		return
+	}
+	fullName := strings.TrimSpace(os.Getenv("ADMIN_BOOTSTRAP_FULLNAME"))
+	if fullName == "" {
+		fullName = "مدیر کل آناهیکس"
+	}
 
-	// Ensure AdminUser with username yasinnasiry18@gmail.com exists
-	var yasinAdmin model.AdminUser
-	if err := db.Where("username = ?", "yasinnasiry18@gmail.com").First(&yasinAdmin).Error; err != nil {
-		adminYasin := model.AdminUser{
-			ID:       uuid.New(),
-			Username: "yasinnasiry18@gmail.com",
-			FullName: "محمد یاسین (مدیر ارشد)",
-			Role:     model.RoleSuperAdmin,
-			IsActive: true,
+	password := strings.TrimSpace(os.Getenv("ADMIN_BOOTSTRAP_PASSWORD"))
+	generated := false
+	if password == "" {
+		buf := make([]byte, 16)
+		if _, err := rand.Read(buf); err != nil {
+			log.Printf("❌ [Bootstrap] Failed to generate bootstrap admin password: %v", err)
+			return
 		}
-		_ = adminYasin.SetPassword("Yasin@2026")
-		db.Create(&adminYasin)
-		log.Println("🌱 Created admin account for 'yasinnasiry18@gmail.com'")
-	} else {
-		_ = yasinAdmin.SetPassword("Yasin@2026")
-		db.Save(&yasinAdmin)
+		password = hex.EncodeToString(buf)
+		generated = true
 	}
+
+	var cust model.Customer
+	err := db.Where("LOWER(email) = ?", email).First(&cust).Error
+	if err == nil {
+		updates := map[string]interface{}{
+			"is_admin":       true,
+			"is_active":      true,
+			"email_verified": true,
+			"full_name":      fullName,
+		}
+		if os.Getenv("ADMIN_BOOTSTRAP_PASSWORD") != "" {
+			if err := cust.SetPassword(password); err != nil {
+				log.Printf("❌ [Bootstrap] Failed to hash bootstrap admin password: %v", err)
+				return
+			}
+			updates["password_hash"] = cust.PasswordHash
+		}
+		if err := db.Model(&model.Customer{}).Where("id = ?", cust.ID).Updates(updates).Error; err != nil {
+			log.Printf("❌ [Bootstrap] Failed to promote admin customer: %v", err)
+			return
+		}
+		log.Printf("🌱 Promoted existing customer %q to admin.", email)
+		return
+	}
+
+	cust = model.Customer{
+		Phone:         "098" + strings.ReplaceAll(uuid.New().String(), "-", "")[:8],
+		FullName:      fullName,
+		Email:         email,
+		EmailVerified: true,
+		AuthProvider:  "manual",
+		IsAdmin:       true,
+		IsActive:      true,
+	}
+	if err := cust.SetPassword(password); err != nil {
+		log.Printf("❌ [Bootstrap] Failed to hash bootstrap admin password: %v", err)
+		return
+	}
+	if err := db.Create(&cust).Error; err != nil {
+		log.Printf("❌ [Bootstrap] Failed to create bootstrap admin customer: %v", err)
+		return
+	}
+	if generated {
+		log.Printf("🌱 Created bootstrap admin customer %q with one-time generated password: %s (set ADMIN_BOOTSTRAP_EMAIL/ADMIN_BOOTSTRAP_PASSWORD to control it)", email, password)
+	} else {
+		log.Printf("🌱 Created bootstrap admin customer %q from ADMIN_BOOTSTRAP_EMAIL", email)
+	}
+}
+
+func seedInitialData(db *gorm.DB, seedDemo bool) {
+	if err := fulfillment.EnsureDefaultSources(db); err != nil {
+		log.Printf("⚠️ [Sources] failed to seed default supplier sources: %v", err)
+	}
+
+	seedBootstrapAdmin(db)
+	sanitizeLegacyClaims(db)
 
 	// Ensure default auth methods are enabled
 	db.Model(&model.SystemSetting{}).Where("key IN ?", []string{
@@ -219,7 +288,8 @@ func seedInitialData(db *gorm.DB) {
 				Icon:        "zarinpal",
 				Description: "پرداخت امن اینترنتی با تمامی کارت‌های بانکی عضو شبکه شتاب",
 				Config:      `{"merchant_id":"00000000-0000-0000-0000-000000000000","sandbox":true}`,
-				Enable:      true,
+				Enable:      false,
+				DisplayMode: "hidden",
 				Sort:        1,
 			},
 			{
@@ -267,7 +337,7 @@ func seedInitialData(db *gorm.DB) {
 			Icon:        "payping",
 			Description: "پرداخت سریع و ایمن عضو شبکه شاپرک با کلیه کارت‌های بانکی",
 			Config:      `{"token":"","sandbox":false}`,
-			Enable:      true,
+			Enable:      false,
 			DisplayMode: "active",
 			Sort:        1,
 		}
@@ -694,6 +764,11 @@ func seedInitialData(db *gorm.DB) {
 		log.Println("🌱 Seeded official tax billing configurations (category: 'billing')")
 	}
 
+	if !seedDemo {
+		log.Println("ℹ️ Demo content seeding skipped (set SEED_DEMO_DATA=true or debug mode to enable)")
+		return
+	}
+
 	// Seed PDP rich configurations (SEO, Plans, Comparison Matrix, Guides, FAQs)
 	seedPDPData(db)
 
@@ -711,3 +786,155 @@ func seedInitialData(db *gorm.DB) {
 	seedBannersAndThemeData(db)
 }
 
+// runExpiryReaper periodically expires unpaid orders, releases stale inventory
+// reservations, and times out/refunds pending virtual-number orders.
+func runExpiryReaper(ctx context.Context, svcCtx *svc.ServiceContext, instanceID string) {
+	runOnce := func() {
+		if !workerlock.TryAcquire(svcCtx.DB, "reaper", instanceID, 90*time.Second) {
+			return
+		}
+		orderLogic := public.NewOrderLogic(ctx, svcCtx)
+		if n, err := orderLogic.ExpireStaleOrders(100); err != nil {
+			log.Printf("⚠️ [Reaper] order expiry failed: %v", err)
+		} else if n > 0 {
+			log.Printf("🧹 [Reaper] expired %d unpaid orders", n)
+		}
+
+		vnLogic := public.NewVirtualNumberLogic(ctx, svcCtx)
+		if n, err := vnLogic.ExpireStaleOrders(100); err != nil {
+			log.Printf("⚠️ [Reaper] virtual-number expiry failed: %v", err)
+		} else if n > 0 {
+			log.Printf("🧹 [Reaper] expired/refunded %d virtual-number orders", n)
+		}
+
+		if n, err := orderLogic.ReconcilePendingSupplierOrders(50); err != nil {
+			log.Printf("⚠️ [Reaper] supplier reconciliation failed: %v", err)
+		} else if n > 0 {
+			log.Printf("🔄 [Reaper] reconciled %d pending supplier items", n)
+		}
+	}
+
+	runOnce()
+	ticker := time.NewTicker(2 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runOnce()
+		}
+	}
+}
+
+// encryptExistingSecrets transparently encrypts legacy plaintext Payment.Config
+// and secret SystemSetting rows using the vault hooks. Already-encrypted rows
+// are skipped via SQL prefix filtering.
+func encryptExistingSecrets(db *gorm.DB) {
+	var settings []model.SystemSetting
+	if err := db.Where("value NOT LIKE ?", "enc:v1:%").Find(&settings).Error; err == nil {
+		for i := range settings {
+			s := &settings[i]
+			if s.Value == "" || secretstore.IsEncrypted(s.Value) || !secretstore.ShouldEncryptKey(s.Key) {
+				continue
+			}
+			if err := db.Save(s).Error; err != nil {
+				log.Printf("⚠️ [SecretEncrypt] failed to encrypt setting %s: %v", s.Key, err)
+			}
+		}
+	}
+	var payments []model.Payment
+	if err := db.Where("config NOT LIKE ? AND config <> '' AND config <> '{}'", "enc:v1:%").Find(&payments).Error; err == nil {
+		for i := range payments {
+			p := &payments[i]
+			if secretstore.IsEncrypted(p.Config) {
+				continue
+			}
+			if err := db.Save(p).Error; err != nil {
+				log.Printf("⚠️ [SecretEncrypt] failed to encrypt payment %s config: %v", p.Platform, err)
+			}
+		}
+	}
+}
+
+// runCatalogSync periodically refreshes enabled supplier catalogs and raises
+// low-balance/out-of-stock/error alerts.
+func runCatalogSync(ctx context.Context, svcCtx *svc.ServiceContext, instanceID string) {
+	intervalMin := 10
+	if raw := os.Getenv("CATALOG_SYNC_INTERVAL_MINUTES"); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 1 {
+			intervalMin = v
+		}
+	}
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if !workerlock.TryAcquire(svcCtx.DB, "catalog_sync", instanceID, time.Duration(intervalMin+2)*time.Minute) {
+				timer.Reset(time.Duration(intervalMin) * time.Minute)
+				continue
+			}
+			ops := adminlogic.NewSupplierOpsLogic(ctx, svcCtx)
+			if n, errs, err := ops.SyncAllCatalogs(); err != nil {
+				log.Printf("⚠️ [CatalogSync] failed: %v", err)
+			} else {
+				log.Printf("🔄 [CatalogSync] synced %d sources (errors: %d)", n, len(errs))
+			}
+			timer.Reset(time.Duration(intervalMin) * time.Minute)
+		}
+	}
+}
+
+// sanitizeLegacyClaims removes previously seeded Zeroize/Vault/AES marketing
+// claims from existing database content (idempotent string cleanup).
+func sanitizeLegacyClaims(db *gorm.DB) {
+	replacements := [][2]string{
+		{"پروتکل امنیتی Zeroize", "پشتیبانی امن"},
+		{"پروتکل Zeroize", "پشتیبانی سفارش"},
+		{"Vault Zeroize", "پشتیبانی"},
+		{"امنیت رمزنگاری Vault", "حریم خصوصی"},
+		{"رمزنگاری Vault", "حریم خصوصی"},
+		{"Zeroize", "پشتیبانی"},
+		{"AES-256-GCM", "حریم خصوصی"},
+		{"AES-256", "حریم خصوصی"},
+		{"پاکسازی کلمه عبور", "حریم خصوصی"},
+		{"نابودسازی رمز", "حریم خصوصی"},
+		{"امحای رمز", "تکمیل سفارش"},
+		{"رمزها طبق استاندارد Zeroize نابود شدند", "سفارش تکمیل شد"},
+		{"رمز عبور طبق پروتکل Zeroize نابود شد", "سفارش تکمیل شد"},
+	}
+	targets := [][2]string{
+		{"products", "description"}, {"products", "meta_description"}, {"products", "meta_title"},
+		{"products", "features_json"}, {"products", "faq_json"}, {"products", "guide_json"},
+		{"products", "plans_json"}, {"products", "comparison_json"}, {"products", "instructions"},
+		{"products", "warranty_text"}, {"products", "delivery_method_text"}, {"products", "pre_purchase_notice"},
+		{"orders", "operator_notes"},
+		{"admin_action_logs", "details"},
+		{"customer_notifications", "title"}, {"customer_notifications", "message"},
+		{"system_announcements", "title"}, {"system_announcements", "content"},
+		{"articles", "title"}, {"articles", "content"}, {"articles", "excerpt"},
+		{"help_guides", "title"}, {"help_guides", "content"}, {"help_guides", "summary"},
+		{"banners", "title"}, {"banners", "subtitle"}, {"banners", "description"},
+		{"system", "value"},
+	}
+	for _, target := range targets {
+		table, column := target[0], target[1]
+		for _, rep := range replacements {
+			oldVal, newVal := rep[0], rep[1]
+			_ = db.Exec(
+				fmt.Sprintf("UPDATE %s SET %s = REPLACE(%s, ?, ?) WHERE %s LIKE ?", table, column, column, column),
+				oldVal, newVal, "%"+oldVal+"%",
+			).Error
+		}
+	}
+}
+
+func hostnameOrLocal() string {
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return h
+	}
+	return "local"
+}

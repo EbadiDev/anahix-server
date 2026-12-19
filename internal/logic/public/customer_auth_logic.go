@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -74,7 +73,6 @@ func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPRe
 		return nil, fmt.Errorf("failed to generate secure random code: %w", err)
 	}
 	code := fmt.Sprintf("%05d", n.Int64()+10000)
-	log.Printf("📱 [Customer Auth OTP] Mobile: %s | Code: %s", phone, code)
 
 	// 4. Retrieve SMS.ir configuration from DB
 	var settings []model.SystemSetting
@@ -193,7 +191,6 @@ func (l *CustomerAuthLogic) VerifyOTP(req *types.VerifyOTPRequest) (*types.Verif
 				FullName:     "",
 				BalanceToman: 0,
 				IsActive:     true,
-				IsAdmin:      phone == "09928376377",
 				LastLoginAt:  &now,
 			}
 			if err := l.svcCtx.DB.WithContext(l.ctx).Create(&customer).Error; err != nil {
@@ -208,10 +205,6 @@ func (l *CustomerAuthLogic) VerifyOTP(req *types.VerifyOTPRequest) (*types.Verif
 		}
 		if customer.FullName == "" || customer.FullName == "کاربر آناهیکس" {
 			isNew = true
-		}
-		if customer.Phone == "09928376377" && !customer.IsAdmin {
-			customer.IsAdmin = true
-			l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Update("is_admin", true)
 		}
 		customer.LastLoginAt = &now
 		l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Update("last_login_at", now)
@@ -256,7 +249,7 @@ func mapCustomerResponse(customer *model.Customer) types.CustomerProfileResponse
 	}
 
 	isPhoneReal := displayPhone != ""
-	emailVerified := customer.EmailVerified || customer.GoogleID != "" || customer.GithubID != ""
+	emailVerified := customer.EmailVerified
 	phoneVerified := customer.PhoneVerified || isPhoneReal
 	authProvider := customer.AuthProvider
 	if authProvider == "" {
@@ -356,23 +349,27 @@ func (l *CustomerAuthLogic) UpdateProfile(customerIDStr string, req *types.Updat
 		customer.FullName = full
 	}
 	if req.Email != "" {
-		trimmed := strings.TrimSpace(req.Email)
-		updates["email"] = trimmed
-		customer.Email = trimmed
+		trimmed := strings.ToLower(strings.TrimSpace(req.Email))
+		if trimmed != strings.ToLower(customer.Email) {
+			var emailTaken int64
+			if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).
+				Where("LOWER(email) = ? AND id <> ?", trimmed, customer.ID).Count(&emailTaken).Error; err != nil {
+				return nil, xerr.NewErrCode(xerr.DatabaseError)
+			}
+			if emailTaken > 0 {
+				return nil, xerr.NewErrMsg("این آدرس ایمیل قبلاً ثبت شده است")
+			}
+			updates["email"] = trimmed
+			updates["email_verified"] = false
+			customer.Email = trimmed
+			customer.EmailVerified = false
+		}
 	}
-	if req.EmailVerified != nil {
-		updates["email_verified"] = *req.EmailVerified
-		customer.EmailVerified = *req.EmailVerified
-	}
-	if req.PhoneVerified != nil {
-		updates["phone_verified"] = *req.PhoneVerified
-		customer.PhoneVerified = *req.PhoneVerified
-	}
+	// Verification flags are server-owned and must never be self-assigned by the profile endpoint.
 	if req.Phone != "" {
 		cleaned := smsir.NormalizeMobile(req.Phone)
-		if cleaned != "" {
-			updates["phone"] = cleaned
-			customer.Phone = cleaned
+		if cleaned != "" && cleaned != customer.Phone {
+			return nil, xerr.NewErrMsg("برای تغییر شماره موبایل باید از طریق کد تایید یکبار مصرف اقدام کنید")
 		}
 	}
 	if req.AvatarURL != "" {
@@ -551,7 +548,10 @@ func (l *CustomerAuthLogic) RegisterWithPassword(req *types.RegisterWithPassword
 	}, nil
 }
 
-// OAuthSimulate seamlessly handles one-click Google / GitHub social login & profile syncing
+// OAuthSimulate provisions or resumes a social-login customer using ONLY a
+// provider-verified account identifier (google_id / github_id). It deliberately
+// never logs into an existing account by email: that would let anyone take over
+// accounts (including admin-linked customers) by supplying a victim's email.
 func (l *CustomerAuthLogic) OAuthSimulate(req *types.OAuthSimulateRequest) (*types.VerifyOTPResponse, error) {
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
 	providerID := strings.TrimSpace(req.ID)
@@ -559,75 +559,172 @@ func (l *CustomerAuthLogic) OAuthSimulate(req *types.OAuthSimulateRequest) (*typ
 	name := strings.TrimSpace(req.Name)
 	avatar := strings.TrimSpace(req.Avatar)
 
+	if provider != "google" && provider != "github" {
+		return nil, xerr.NewErrMsg("سرویس‌دهنده ورود شبکه اجتماعی نامعتبر است")
+	}
 	if providerID == "" || email == "" {
 		return nil, xerr.NewErrMsg("اطلاعات حساب شبکه اجتماعی ناقص است")
 	}
 
 	var customer model.Customer
 	var err error
-
 	if provider == "google" {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("google_id = ? OR email = ?", providerID, email).First(&customer).Error
-	} else if provider == "github" {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("github_id = ? OR email = ?", providerID, email).First(&customer).Error
+		err = l.svcCtx.DB.WithContext(l.ctx).Where("google_id = ?", providerID).First(&customer).Error
 	} else {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("email = ?", email).First(&customer).Error
+		err = l.svcCtx.DB.WithContext(l.ctx).Where("github_id = ?", providerID).First(&customer).Error
 	}
 
 	now := time.Now()
 	isNew := false
 
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			isNew = true
-			syntheticPhone := fmt.Sprintf("098%s", uuid.New().String()[:8])
-			customer = model.Customer{
-				Phone:         syntheticPhone,
-				FullName:      name,
-				Email:         email,
-				EmailVerified: true, // Google / GitHub accounts are pre-verified
-				AuthProvider:  provider,
-				AvatarURL:     avatar,
-				BalanceToman:  0,
-				IsActive:      true,
-				LastLoginAt:   &now,
-			}
-			if provider == "google" {
-				customer.GoogleID = providerID
-			} else if provider == "github" {
-				customer.GithubID = providerID
-			}
-			if err := l.svcCtx.DB.WithContext(l.ctx).Create(&customer).Error; err != nil {
-				return nil, xerr.NewErrCode(xerr.DatabaseError)
-			}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+
+		// Never attach a new social identity to an existing account by email.
+		var existingEmail int64
+		if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).
+			Where("LOWER(email) = ?", email).Count(&existingEmail).Error; err != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+		if existingEmail > 0 {
+			return nil, xerr.NewErrMsg("این آدرس ایمیل قبلاً در سامانه ثبت شده است؛ لطفاً با رمز عبور یا کد یکبار مصرف وارد شوید")
+		}
+
+		isNew = true
+		syntheticPhone := fmt.Sprintf("098%s", uuid.New().String()[:8])
+		customer = model.Customer{
+			Phone:         syntheticPhone,
+			FullName:      name,
+			Email:         email,
+			EmailVerified: false,
+			AuthProvider:  provider,
+			AvatarURL:     avatar,
+			BalanceToman:  0,
+			IsActive:      true,
+			LastLoginAt:   &now,
+		}
+		if provider == "google" {
+			customer.GoogleID = providerID
 		} else {
+			customer.GithubID = providerID
+		}
+		if err := l.svcCtx.DB.WithContext(l.ctx).Create(&customer).Error; err != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+	} else {
+		// Existing social identity: the simulate endpoint has no cryptographic
+		// proof of provider ownership, so it must never log into an existing
+		// account (provider IDs are public/guessable). Real OAuth verification is
+		// required before resuming an existing social account.
+		return nil, xerr.NewErrMsg("ورود مجدد با این روش پشتیبانی نمی‌شود؛ لطفاً با رمز عبور یا کد یکبار مصرف وارد شوید")
+	}
+
+	secret := l.svcCtx.Config.JWT.AccessSecret
+	token, err := middleware.GenerateCustomerToken(secret, customer.ID.String(), customer.Phone, 30)
+	if err != nil {
+		return nil, fmt.Errorf("خطا در ایجاد توکن ورود: %w", err)
+	}
+
+	return &types.VerifyOTPResponse{
+		Token:    token,
+		IsNew:    isNew,
+		Customer: mapCustomerResponse(&customer),
+	}, nil
+}
+
+// LoginWithGoogleIDToken verifies a Google ID token and logs in / provisions the
+// linked social customer.
+func (l *CustomerAuthLogic) LoginWithGoogleIDToken(idToken string) (*types.VerifyOTPResponse, error) {
+	profile, err := verifyGoogleIDToken(l.ctx, idToken)
+	if err != nil {
+		return nil, xerr.NewErrMsg(err.Error())
+	}
+	return l.loginWithOAuthProfile(profile)
+}
+
+// LoginWithGitHubCode exchanges a GitHub OAuth code server-side and logs in /
+// provisions the linked social customer.
+func (l *CustomerAuthLogic) LoginWithGitHubCode(code string) (*types.VerifyOTPResponse, error) {
+	profile, err := verifyGitHubCode(l.ctx, code)
+	if err != nil {
+		return nil, xerr.NewErrMsg(err.Error())
+	}
+	return l.loginWithOAuthProfile(profile)
+}
+
+func (l *CustomerAuthLogic) loginWithOAuthProfile(profile *oauthProfile) (*types.VerifyOTPResponse, error) {
+	if profile == nil || profile.ProviderID == "" || profile.Email == "" {
+		return nil, xerr.NewErrMsg("اطلاعات حساب شبکه اجتماعی ناقص است")
+	}
+
+	var customer model.Customer
+	var err error
+	if profile.Provider == "google" {
+		err = l.svcCtx.DB.WithContext(l.ctx).Where("google_id = ?", profile.ProviderID).First(&customer).Error
+	} else {
+		err = l.svcCtx.DB.WithContext(l.ctx).Where("github_id = ?", profile.ProviderID).First(&customer).Error
+	}
+
+	now := time.Now()
+	isNew := false
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+		// Do not auto-link by email: require the user to log in with their
+		// existing credentials first to prevent unverified-email takeover.
+		var existingEmail int64
+		if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).
+			Where("LOWER(email) = ?", profile.Email).Count(&existingEmail).Error; err != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+		if existingEmail > 0 {
+			return nil, xerr.NewErrMsg("این آدرس ایمیل قبلاً در سامانه ثبت شده است؛ لطفاً با رمز عبور یا کد یکبار مصرف وارد شوید")
+		}
+
+		isNew = true
+		syntheticPhone := fmt.Sprintf("098%s", uuid.New().String()[:8])
+		customer = model.Customer{
+			Phone:         syntheticPhone,
+			FullName:      profile.Name,
+			Email:         profile.Email,
+			EmailVerified: profile.EmailVerified,
+			AuthProvider:  profile.Provider,
+			AvatarURL:     profile.Avatar,
+			BalanceToman:  0,
+			IsActive:      true,
+			LastLoginAt:   &now,
+		}
+		if profile.Provider == "google" {
+			customer.GoogleID = profile.ProviderID
+		} else {
+			customer.GithubID = profile.ProviderID
+		}
+		if err := l.svcCtx.DB.WithContext(l.ctx).Create(&customer).Error; err != nil {
 			return nil, xerr.NewErrCode(xerr.DatabaseError)
 		}
 	} else {
 		if !customer.IsActive {
 			return nil, xerr.NewErrMsg("حساب کاربری شما مسدود شده است")
 		}
-
-		updates := map[string]interface{}{
-			"last_login_at": now,
+		updates := map[string]interface{}{"last_login_at": now}
+		if customer.AvatarURL == "" && profile.Avatar != "" {
+			updates["avatar_url"] = profile.Avatar
+			customer.AvatarURL = profile.Avatar
 		}
-		if customer.AvatarURL == "" && avatar != "" {
-			updates["avatar_url"] = avatar
-			customer.AvatarURL = avatar
+		if customer.FullName == "" && profile.Name != "" {
+			updates["full_name"] = profile.Name
+			customer.FullName = profile.Name
 		}
-		if (customer.FullName == "" || customer.FullName == "کاربر آناهیکس") && name != "" {
-			updates["full_name"] = name
-			customer.FullName = name
+		if !customer.EmailVerified && profile.EmailVerified {
+			updates["email_verified"] = true
+			customer.EmailVerified = true
 		}
-		if provider == "google" && customer.GoogleID == "" {
-			updates["google_id"] = providerID
-			customer.GoogleID = providerID
+		if err := l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Updates(updates).Error; err != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
 		}
-		if provider == "github" && customer.GithubID == "" {
-			updates["github_id"] = providerID
-			customer.GithubID = providerID
-		}
-		l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Updates(updates)
 	}
 
 	secret := l.svcCtx.Config.JWT.AccessSecret
@@ -655,8 +752,11 @@ func (l *CustomerAuthLogic) SetPassword(customerIDStr string, req *types.SetPass
 		return xerr.NewErrMsg("حساب کاربری یافت نشد")
 	}
 
-	// If current password exists, verify it
-	if customer.PasswordHash != "" && req.CurrentPassword != "" {
+	// If a password is already set, the current password is always required.
+	if customer.PasswordHash != "" {
+		if strings.TrimSpace(req.CurrentPassword) == "" {
+			return xerr.NewErrMsg("وارد کردن کلمه عبور فعلی الزامی است")
+		}
 		if !customer.CheckPassword(req.CurrentPassword) {
 			return xerr.NewErrMsg("کلمه عبور فعلی نادرست است")
 		}

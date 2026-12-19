@@ -91,7 +91,7 @@ func (l *TicketLogic) CreateTicket(req *types.CreateTicketRequest, customerIDStr
 		atts = append(atts, model.TicketAttachment{
 			ID:       a.ID,
 			FileName: a.FileName,
-			FileURL:  a.FileURL,
+			FileURL:  upload.NormalizeTicketURL(a.FileURL),
 			FileSize: a.FileSize,
 			MimeType: a.MimeType,
 			IsImage:  a.IsImage,
@@ -125,7 +125,7 @@ func (l *TicketLogic) CreateTicket(req *types.CreateTicketRequest, customerIDStr
 
 	return &types.TicketDetailResponse{
 		Ticket:   toTicketItemDTO(&ticket, 1),
-		Messages: []types.TicketMessageDTO{toTicketMessageDTO(&firstMessage)},
+		Messages: []types.TicketMessageDTO{toTicketMessageDTO(&firstMessage, ticketSigningSecret(l.svcCtx))},
 	}, nil
 }
 
@@ -219,7 +219,7 @@ func (l *TicketLogic) GetTicketDetail(ticketIDStr string, customerIDStr string) 
 
 	msgDTOs := make([]types.TicketMessageDTO, 0, len(messages))
 	for _, m := range messages {
-		msgDTOs = append(msgDTOs, toTicketMessageDTO(&m))
+		msgDTOs = append(msgDTOs, toTicketMessageDTO(&m, ticketSigningSecret(l.svcCtx)))
 	}
 
 	return &types.TicketDetailResponse{
@@ -264,7 +264,7 @@ func (l *TicketLogic) ReplyTicket(ticketIDStr string, req *types.ReplyTicketRequ
 		atts = append(atts, model.TicketAttachment{
 			ID:       a.ID,
 			FileName: a.FileName,
-			FileURL:  a.FileURL,
+			FileURL:  upload.NormalizeTicketURL(a.FileURL),
 			FileSize: a.FileSize,
 			MimeType: a.MimeType,
 			IsImage:  a.IsImage,
@@ -309,7 +309,7 @@ func (l *TicketLogic) ReplyTicket(ticketIDStr string, req *types.ReplyTicketRequ
 		return nil, fmt.Errorf("خطا در ارسال پاسخ: %w", txErr)
 	}
 
-	dto := toTicketMessageDTO(&msg)
+	dto := toTicketMessageDTO(&msg, ticketSigningSecret(l.svcCtx))
 	return &dto, nil
 }
 
@@ -412,7 +412,11 @@ func (l *TicketLogic) UpdateNotificationSettings(ticketIDStr string, req *types.
 
 // UploadAttachment handles file uploads for tickets
 func (l *TicketLogic) UploadAttachment(fileHeader *multipart.FileHeader) (*types.UploadAttachmentResponse, error) {
-	return upload.SaveTicketAttachment(fileHeader)
+	resp, err := upload.SaveTicketAttachment(fileHeader)
+	if err != nil {
+		return nil, err
+	}
+	return upload.SignedTicketResponse(resp, ticketSigningSecret(l.svcCtx), 12*time.Hour), nil
 }
 
 // Helper converters
@@ -443,13 +447,13 @@ func toTicketItemDTO(t *model.Ticket, msgCount int) types.TicketItemDTO {
 	}
 }
 
-func toTicketMessageDTO(m *model.TicketMessage) types.TicketMessageDTO {
+func toTicketMessageDTO(m *model.TicketMessage, signingSecret string) types.TicketMessageDTO {
 	var atts []types.TicketAttachmentDTO
 	for _, a := range m.Attachments {
 		atts = append(atts, types.TicketAttachmentDTO{
 			ID:       a.ID,
 			FileName: a.FileName,
-			FileURL:  a.FileURL,
+			FileURL:  upload.SignTicketURL(a.FileURL, signingSecret, 12*time.Hour),
 			FileSize: a.FileSize,
 			MimeType: a.MimeType,
 			IsImage:  a.IsImage,
@@ -475,4 +479,11 @@ func toTicketMessageDTO(m *model.TicketMessage) types.TicketMessageDTO {
 		IsInternal:  m.IsInternal,
 		CreatedAt:   m.CreatedAt,
 	}
+}
+
+func ticketSigningSecret(svcCtx *svc.ServiceContext) string {
+	if svcCtx != nil && svcCtx.Config != nil {
+		return svcCtx.Config.JWT.AccessSecret
+	}
+	return ""
 }

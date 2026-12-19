@@ -5,6 +5,7 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/result"
+	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -43,12 +44,13 @@ func (h *VirtualNumberHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
-	custIDVal, hasAuth := c.Get("customer_id")
-	if hasAuth {
-		if uid, err := uuid.Parse(custIDVal.(string)); err == nil {
-			req.AuthCustomerID = &uid
-		}
+	custIDVal := c.GetString("customer_id")
+	uid, err := uuid.Parse(custIDVal)
+	if err != nil {
+		result.HttpResult(c, nil, xerr.NewErrCodeMsg(xerr.Unauthorized, "لطفاً ابتدا وارد حساب کاربری خود شوید"))
+		return
 	}
+	req.AuthCustomerID = &uid
 
 	l := public.NewVirtualNumberLogic(c.Request.Context(), h.svcCtx)
 	resp, err := l.CreateOrder(&req)
@@ -57,21 +59,24 @@ func (h *VirtualNumberHandler) CreateOrder(c *gin.Context) {
 
 func (h *VirtualNumberHandler) GetOrderDetail(c *gin.Context) {
 	orderID := c.Param("order_id")
+	customerID := c.GetString("customer_id")
 	l := public.NewVirtualNumberLogic(c.Request.Context(), h.svcCtx)
-	resp, err := l.GetOrderDetail(orderID)
+	resp, err := l.GetOrderDetail(orderID, customerID)
 	result.HttpResult(c, resp, err)
 }
 
 func (h *VirtualNumberHandler) CancelOrder(c *gin.Context) {
 	orderID := c.Param("order_id")
+	customerID := c.GetString("customer_id")
 	l := public.NewVirtualNumberLogic(c.Request.Context(), h.svcCtx)
-	err := l.CancelOrder(orderID)
+	err := l.CancelOrder(orderID, customerID)
 	result.HttpResult(c, gin.H{"status": "canceled", "message": "سفارش لغو شد و وجه استرداد گردید"}, err)
 }
 
 func (h *VirtualNumberHandler) FinishOrder(c *gin.Context) {
 	orderID := c.Param("order_id")
+	customerID := c.GetString("customer_id")
 	l := public.NewVirtualNumberLogic(c.Request.Context(), h.svcCtx)
-	err := l.FinishOrder(orderID)
+	err := l.FinishOrder(orderID, customerID)
 	result.HttpResult(c, gin.H{"status": "finished", "message": "فعال‌سازی با موفقیت نهایی شد"}, err)
 }

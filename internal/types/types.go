@@ -10,43 +10,47 @@ import (
 // Public Storefront DTOs
 
 type ProductListItem struct {
-	ID                  string   `json:"id"`
-	Title               string   `json:"title"`
-	TitleFA             string   `json:"title_fa"`
-	Slug                string   `json:"slug"`
-	Category            string   `json:"category"`
-	DeliveryType        string   `json:"delivery_type"`
-	PriceToman          int64    `json:"price_toman"`
-	BaseCostUSD         float64  `json:"base_cost_usd,omitempty"`
-	SLAMinMinutes       int      `json:"sla_min_minutes"`
-	SLAMaxMinutes       int      `json:"sla_max_minutes"`
-	SLADisplayText      string   `json:"sla_display_text"`
-	OperatingHours      string   `json:"operating_hours"`
-	WarrantyText        string   `json:"warranty_text,omitempty"`
-	DeliveryMethodText  string   `json:"delivery_method_text,omitempty"`
-	IconURL             string   `json:"icon_url"`
-	BannerURL           string   `json:"banner_url"`
-	ImageURL            string   `json:"image_url,omitempty"`
-	IsFlashSale         bool     `json:"is_flash_sale"`
-	FlashSalePriceToman int64    `json:"flash_sale_price_toman"`
-	FlashSaleEndAt      *string  `json:"flash_sale_end_at,omitempty"`
-	FlashSaleStock      int      `json:"flash_sale_stock"`
-	FlashSaleSold       int      `json:"flash_sale_sold"`
-	OriginalPriceToman  int64    `json:"original_price_toman,omitempty"`
-	DiscountPercent     int      `json:"discount_percent,omitempty"`
-	IsBestSeller        bool     `json:"is_best_seller"`
-	IsFeatured          bool     `json:"is_featured"`
-	RatingAverage       float64  `json:"rating_average"`
-	SalesCount          int      `json:"sales_count"`
-	BadgesJSON          string   `json:"badges_json,omitempty"`
-	AvailableStock      int64    `json:"available_stock"`
-	IsActive            bool     `json:"is_active"`
-	GroupTag            string   `json:"group_tag,omitempty"`
-	GroupTitleFA        string   `json:"group_title_fa,omitempty"`
-	StockDisplayMode    string   `json:"stock_display_mode,omitempty"`
-	StockMode           string   `json:"stock_mode,omitempty"`
-	OutOfStockText      string   `json:"out_of_stock_text,omitempty"`
-	Features            []string `json:"features,omitempty"`
+	ID                   string   `json:"id"`
+	Title                string   `json:"title"`
+	TitleFA              string   `json:"title_fa"`
+	Slug                 string   `json:"slug"`
+	Category             string   `json:"category"`
+	DeliveryType         string   `json:"delivery_type"`
+	PriceToman           int64    `json:"price_toman"`
+	BaseCostUSD          float64  `json:"base_cost_usd,omitempty"`
+	SLAMinMinutes        int      `json:"sla_min_minutes"`
+	SLAMaxMinutes        int      `json:"sla_max_minutes"`
+	SLADisplayText       string   `json:"sla_display_text"`
+	OperatingHours       string   `json:"operating_hours"`
+	WarrantyText         string   `json:"warranty_text,omitempty"`
+	DeliveryMethodText   string   `json:"delivery_method_text,omitempty"`
+	IconURL              string   `json:"icon_url"`
+	BannerURL            string   `json:"banner_url"`
+	ImageURL             string   `json:"image_url,omitempty"`
+	IsFlashSale          bool     `json:"is_flash_sale"`
+	FlashSalePriceToman  int64    `json:"flash_sale_price_toman"`
+	FlashSaleEndAt       *string  `json:"flash_sale_end_at,omitempty"`
+	FlashSaleStock       int      `json:"flash_sale_stock"`
+	FlashSaleSold        int      `json:"flash_sale_sold"`
+	OriginalPriceToman   int64    `json:"original_price_toman,omitempty"`
+	DiscountPercent      int      `json:"discount_percent,omitempty"`
+	IsBestSeller         bool     `json:"is_best_seller"`
+	IsFeatured           bool     `json:"is_featured"`
+	RatingAverage        float64  `json:"rating_average"`
+	SalesCount           int      `json:"sales_count"`
+	BadgesJSON           string   `json:"badges_json,omitempty"`
+	AvailableStock       int64    `json:"available_stock"`
+	IsActive             bool     `json:"is_active"`
+	GroupTag             string   `json:"group_tag,omitempty"`
+	GroupTitleFA         string   `json:"group_title_fa,omitempty"`
+	StockDisplayMode     string   `json:"stock_display_mode,omitempty"`
+	StockMode            string   `json:"stock_mode,omitempty"`
+	OutOfStockText       string   `json:"out_of_stock_text,omitempty"`
+	Features             []string `json:"features,omitempty"`
+	SupplierDeliveryKind string   `json:"supplier_delivery_kind,omitempty"`
+	SupplierWarranty     string   `json:"supplier_warranty,omitempty"`
+	SupplierTiersJSON    string   `json:"supplier_tiers_json,omitempty"`
+	SupplierStock        int64    `json:"supplier_stock,omitempty"`
 }
 
 type ProductPlan struct {
@@ -162,12 +166,17 @@ type CheckCartStockResponse struct {
 }
 
 type PayPingCallbackRequest struct {
-	Code        string `json:"code" form:"code"`
-	RefID       string `json:"refid" form:"refid"`
-	ClientRefID string `json:"clientrefid" form:"clientrefid"`
-	CardNumber  string `json:"cardnumber" form:"cardnumber"`
-	CardHashPan string `json:"cardhashpan" form:"cardhashpan"`
-	Status      string `json:"status" form:"status"`
+	Code         string `json:"code" form:"code"`
+	RefID        string `json:"refid" form:"refid"`
+	ClientRefID  string `json:"clientrefid" form:"clientrefid"`
+	CardNumber   string `json:"cardnumber" form:"cardnumber"`
+	CardHashPan  string `json:"cardhashpan" form:"cardhashpan"`
+	Status       string `json:"status" form:"status"`
+	Token        string `json:"token" form:"token"`
+	PaymentRefID int64  `json:"paymentRefId" form:"paymentRefId"`
+	PaymentCode  string `json:"paymentCode" form:"paymentCode"`
+	Amount       int64  `json:"amount" form:"amount"`
+	ErrorCode    int    `json:"errorCode" form:"errorCode"`
 }
 
 type CreateOrderRequest struct {
@@ -212,11 +221,11 @@ type CreateOrderResponse struct {
 }
 
 type DeliveredItemDTO struct {
-	ProductTitle     string `json:"product_title"`
-	ProductSlug      string `json:"product_slug"`
-	DeliveryType     string `json:"delivery_type"`
-	Payload          string `json:"payload"` // Decrypted activation link or credentials
-	Instructions     string `json:"instructions"`
+	ProductTitle string `json:"product_title"`
+	ProductSlug  string `json:"product_slug"`
+	DeliveryType string `json:"delivery_type"`
+	Payload      string `json:"payload"` // Decrypted activation link or credentials
+	Instructions string `json:"instructions"`
 }
 
 type OrderDetailResponse struct {
@@ -233,8 +242,8 @@ type OrderDetailResponse struct {
 	CreatedAt           time.Time          `json:"created_at"`
 	PaidAt              *time.Time         `json:"paid_at,omitempty"`
 	CompletedAt         *time.Time         `json:"completed_at,omitempty"`
-	DeliveredItems   []DeliveredItemDTO `json:"delivered_items,omitempty"`
-	
+	DeliveredItems      []DeliveredItemDTO `json:"delivered_items,omitempty"`
+
 	// Live 2FA Negotiation for timed personal upgrades
 	TwoFactorPrompt      string     `json:"two_factor_prompt,omitempty"`
 	TwoFactorStatus      string     `json:"two_factor_status"`
@@ -258,6 +267,27 @@ type AdminLoginResponse struct {
 	Username string `json:"username"`
 	FullName string `json:"full_name"`
 	Role     string `json:"role"`
+}
+
+// AdminLoginFailureData is returned in the error envelope so the admin login page
+// can render lockout state and remaining attempts from the database-backed policy.
+type AdminLoginFailureData struct {
+	IsBanned    bool       `json:"is_banned"`
+	IsSiteUser  bool       `json:"is_site_user"`
+	KickOut     bool       `json:"kick_out"`
+	Remaining   int        `json:"remaining,omitempty"`
+	LockedUntil *time.Time `json:"locked_until,omitempty"`
+}
+
+// AdminIPStatusResponse describes whether the caller's IP is explicitly banned
+// or temporarily locked out due to repeated failed admin login attempts.
+type AdminIPStatusResponse struct {
+	IsBanned    bool       `json:"is_banned"`
+	Reason      string     `json:"reason,omitempty"`
+	IsSiteUser  bool       `json:"is_site_user,omitempty"`
+	KickOut     bool       `json:"kick_out,omitempty"`
+	IP          string     `json:"ip,omitempty"`
+	LockedUntil *time.Time `json:"locked_until,omitempty"`
 }
 
 type BulkImportInventoryRequest struct {
@@ -400,17 +430,17 @@ type VirtualNumberOrderResponse struct {
 // Delivery Engine & Product Group DTOs
 
 type ProductGroupItemDTO struct {
-	ID                  string  `json:"id"`
-	Title               string  `json:"title"`
-	TitleFA             string  `json:"title_fa"`
-	Slug                string  `json:"slug"`
-	PriceToman          int64   `json:"price_toman"`
-	DeliveryType        string  `json:"delivery_type"`
-	DeliveryStrategy    string  `json:"delivery_strategy"`
-	ExternalProvider    string  `json:"external_provider"`
-	ExternalProductID   int64   `json:"external_product_id"`
-	ExternalProductName string  `json:"external_product_name"`
-	IsActive            bool    `json:"is_active"`
+	ID                  string `json:"id"`
+	Title               string `json:"title"`
+	TitleFA             string `json:"title_fa"`
+	Slug                string `json:"slug"`
+	PriceToman          int64  `json:"price_toman"`
+	DeliveryType        string `json:"delivery_type"`
+	DeliveryStrategy    string `json:"delivery_strategy"`
+	ExternalProvider    string `json:"external_provider"`
+	ExternalProductID   int64  `json:"external_product_id"`
+	ExternalProductName string `json:"external_product_name"`
+	IsActive            bool   `json:"is_active"`
 }
 
 type ProductGroupDTO struct {
@@ -476,17 +506,26 @@ type InsightXProductDTO = ProviderCatalogItemDTO
 
 // Multi-Bot Upstream Provider DTOs
 type BotProviderSettingDTO struct {
-	Key           string  `json:"key"`
-	NameFA        string  `json:"name_fa"`
-	Enabled       bool    `json:"enabled"`
-	HasAPIKey     bool    `json:"has_api_key"`
-	APIKeyMasked  string  `json:"api_key_masked"`
-	BaseURL       string  `json:"base_url"`
-	MarginPercent float64 `json:"margin_percent"`
-	BalanceUSD    float64 `json:"balance_usd"`
-	BalanceToman  int64   `json:"balance_toman"`
-	StatusMessage string  `json:"status_message"`
-	IsConnected   bool    `json:"is_connected"`
+	ID            string     `json:"id"`
+	Key           string     `json:"key"`
+	NameFA        string     `json:"name_fa"`
+	Enabled       bool       `json:"enabled"`
+	HasAPIKey     bool       `json:"has_api_key"`
+	APIKeyMasked  string     `json:"api_key_masked"`
+	BaseURL       string     `json:"base_url"`
+	ProxyURL      string     `json:"proxy_url,omitempty"`
+	MarginPercent float64    `json:"margin_percent"`
+	Priority      int        `json:"priority"`
+	BalanceUSD    float64    `json:"balance_usd"`
+	BalanceIDR    float64    `json:"balance_idr,omitempty"`
+	BalanceToman  int64      `json:"balance_toman"`
+	StatusMessage string     `json:"status_message"`
+	IsConnected   bool       `json:"is_connected"`
+	Currency      string     `json:"currency,omitempty"`
+	DocsURL       string     `json:"docs_url,omitempty"`
+	HelpText      string     `json:"help_text,omitempty"`
+	KeyPrefix     string     `json:"key_prefix,omitempty"`
+	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
 }
 
 type UpdateBotProviderSettingsRequest struct {
@@ -494,7 +533,10 @@ type UpdateBotProviderSettingsRequest struct {
 	Enabled       *bool    `json:"enabled"`
 	APIKey        string   `json:"api_key"`
 	BaseURL       string   `json:"base_url"`
+	ProxyURL      *string  `json:"proxy_url"`
 	MarginPercent *float64 `json:"margin_percent"`
+	Currency      *string  `json:"currency"`
+	Priority      *int     `json:"priority"`
 }
 
 type RetryBotFulfillmentResponse struct {
@@ -591,7 +633,8 @@ type AdminActionLogListResponse struct {
 // Customer Auth DTOs
 
 type SendOTPRequest struct {
-	Mobile string `json:"mobile" binding:"required"`
+	Mobile         string `json:"mobile" binding:"required"`
+	TurnstileToken string `json:"turnstile_token,omitempty"`
 }
 
 type SendOTPResponse struct {
@@ -613,23 +656,23 @@ type VerifyOTPResponse struct {
 }
 
 type CustomerProfileResponse struct {
-	ID                   string    `json:"id"`
-	Phone                string    `json:"phone"`
-	Mobile               string    `json:"mobile"`
-	FirstName            string    `json:"first_name,omitempty"`
-	LastName             string    `json:"last_name,omitempty"`
-	FullName             string    `json:"full_name"`
-	Email                string    `json:"email"`
-	AvatarURL            string    `json:"avatar_url,omitempty"`
-	BalanceToman         int64     `json:"balance_toman"`
-	Balance              int64     `json:"balance"`
-	ReferralCode         string    `json:"referral_code"`
-	ReferralBalanceToman int64     `json:"referral_balance_toman"`
-	IsActive             bool      `json:"is_active"`
-	IsAdmin              bool      `json:"is_admin"`
-	EmailVerified        bool      `json:"email_verified"`
-	PhoneVerified        bool      `json:"phone_verified"`
-	AuthProvider         string    `json:"auth_provider"`
+	ID                   string `json:"id"`
+	Phone                string `json:"phone"`
+	Mobile               string `json:"mobile"`
+	FirstName            string `json:"first_name,omitempty"`
+	LastName             string `json:"last_name,omitempty"`
+	FullName             string `json:"full_name"`
+	Email                string `json:"email"`
+	AvatarURL            string `json:"avatar_url,omitempty"`
+	BalanceToman         int64  `json:"balance_toman"`
+	Balance              int64  `json:"balance"`
+	ReferralCode         string `json:"referral_code"`
+	ReferralBalanceToman int64  `json:"referral_balance_toman"`
+	IsActive             bool   `json:"is_active"`
+	IsAdmin              bool   `json:"is_admin"`
+	EmailVerified        bool   `json:"email_verified"`
+	PhoneVerified        bool   `json:"phone_verified"`
+	AuthProvider         string `json:"auth_provider"`
 
 	// Corporate / Legal entity profile
 	IsCorporate    bool   `json:"is_corporate"`
@@ -645,12 +688,12 @@ type CustomerProfileResponse struct {
 }
 
 type UpdateCustomerProfileRequest struct {
-	FirstName string `json:"first_name,omitempty"`
-	LastName  string `json:"last_name,omitempty"`
-	FullName  string `json:"full_name,omitempty"`
-	Email     string `json:"email,omitempty"`
-	Phone     string `json:"phone,omitempty"`
-	AvatarURL string `json:"avatar_url,omitempty"`
+	FirstName     string `json:"first_name,omitempty"`
+	LastName      string `json:"last_name,omitempty"`
+	FullName      string `json:"full_name,omitempty"`
+	Email         string `json:"email,omitempty"`
+	Phone         string `json:"phone,omitempty"`
+	AvatarURL     string `json:"avatar_url,omitempty"`
 	EmailVerified *bool  `json:"email_verified,omitempty"`
 	PhoneVerified *bool  `json:"phone_verified,omitempty"`
 
@@ -668,12 +711,12 @@ type UpdateCustomerProfileRequest struct {
 // SMS Admin Settings DTOs
 
 type SMSTemplateItem struct {
-	Key         string   `json:"key"`          // "otp", "two_factor", "order_complete", "renewal"
-	Title       string   `json:"title"`        // e.g. "الگوی خوش‌آمدگویی و ورود OTP"
-	Description string   `json:"description"`  // e.g. "ارسال کد یکبار مصرف ورود و ثبت‌نام مشتریان"
-	TemplateID  string   `json:"template_id"`  // e.g. "100000"
-	Variables   []string `json:"variables"`    // e.g. ["Code"], ["Order", "Prompt"]
-	SampleText  string   `json:"sample_text"`  // e.g. "کد ورود به آناهیکس: #Code#"
+	Key         string   `json:"key"`         // "otp", "two_factor", "order_complete", "renewal"
+	Title       string   `json:"title"`       // e.g. "الگوی خوش‌آمدگویی و ورود OTP"
+	Description string   `json:"description"` // e.g. "ارسال کد یکبار مصرف ورود و ثبت‌نام مشتریان"
+	TemplateID  string   `json:"template_id"` // e.g. "100000"
+	Variables   []string `json:"variables"`   // e.g. ["Code"], ["Order", "Prompt"]
+	SampleText  string   `json:"sample_text"` // e.g. "کد ورود به آناهیکس: #Code#"
 	IsEnabled   bool     `json:"is_enabled"`
 }
 
@@ -830,11 +873,11 @@ type InventoryItemDTO struct {
 }
 
 type InventoryStatsResponse struct {
-	TotalCount          int64 `json:"total_count"`
-	AvailableCount      int64 `json:"available_count"`
-	ReservedCount       int64 `json:"reserved_count"`
-	SoldDeliveredCount  int64 `json:"sold_delivered_count"`
-	VoidCount           int64 `json:"void_count"`
+	TotalCount         int64 `json:"total_count"`
+	AvailableCount     int64 `json:"available_count"`
+	ReservedCount      int64 `json:"reserved_count"`
+	SoldDeliveredCount int64 `json:"sold_delivered_count"`
+	VoidCount          int64 `json:"void_count"`
 }
 
 type ListInventoryResponse struct {
@@ -1071,12 +1114,12 @@ type UpdateTicketNotificationRequest struct {
 }
 
 type AdminReplyTicketRequest struct {
-	Message        string                `json:"message" binding:"required"`
-	IsInternal     bool                  `json:"is_internal"`
-	Attachments    []TicketAttachmentDTO `json:"attachments"`
-	Status         string                `json:"status"` // optional updated status
-	NotifySMS      bool                  `json:"notify_sms"`
-	NotifyEmail    bool                  `json:"notify_email"`
+	Message     string                `json:"message" binding:"required"`
+	IsInternal  bool                  `json:"is_internal"`
+	Attachments []TicketAttachmentDTO `json:"attachments"`
+	Status      string                `json:"status"` // optional updated status
+	NotifySMS   bool                  `json:"notify_sms"`
+	NotifyEmail bool                  `json:"notify_email"`
 }
 
 type AdminUpdateTicketRequest struct {
@@ -1179,33 +1222,33 @@ type InvoiceItemDTO struct {
 }
 
 type OfficialInvoiceResponse struct {
-	InvoiceNumber           string            `json:"invoice_number"`
-	OrderNumber             string            `json:"order_number"`
-	OrderID                 string            `json:"order_id"`
-	InvoiceType             string            `json:"invoice_type"`    // "proforma" or "official"
-	InvoiceTypeFA           string            `json:"invoice_type_fa"` // "پیش‌فاکتور رسمی" or "صورتحساب رسمی فروش کالا و خدمات"
-	IssueDate               time.Time         `json:"issue_date"`
-	IssueDateJalali         string            `json:"issue_date_jalali"`
-	PaidAt                  *time.Time        `json:"paid_at,omitempty"`
-	PaidAtJalali            string            `json:"paid_at_jalali,omitempty"`
-	PaymentMethod           string            `json:"payment_method"`
-	PaymentMethodFA         string            `json:"payment_method_fa"`
-	PaymentRefID            string            `json:"payment_ref_id,omitempty"`
-	PaymentAuthority        string            `json:"payment_authority,omitempty"`
-	PaymentStatus           string            `json:"payment_status"`
-	PaymentStatusFA         string            `json:"payment_status_fa"`
-	Seller                  SellerBillingInfo `json:"seller"`
-	Buyer                   BuyerBillingInfo  `json:"buyer"`
-	Items                   []InvoiceItemDTO  `json:"items"`
-	SubtotalToman           int64             `json:"subtotal_toman"`
-	TotalDiscountToman      int64             `json:"total_discount_toman"`
-	AmountAfterDiscountToman int64            `json:"amount_after_discount_toman"`
-	TaxRatePercent          int               `json:"tax_rate_percent"`
-	TotalTaxToman           int64             `json:"total_tax_toman"`
-	FinalTotalToman         int64             `json:"final_total_toman"`
-	FinalTotalTomanWords    string            `json:"final_total_toman_words"`
-	FinalTotalRials         int64             `json:"final_total_rials"`
-	Notes                   string            `json:"notes"`
+	InvoiceNumber            string            `json:"invoice_number"`
+	OrderNumber              string            `json:"order_number"`
+	OrderID                  string            `json:"order_id"`
+	InvoiceType              string            `json:"invoice_type"`    // "proforma" or "official"
+	InvoiceTypeFA            string            `json:"invoice_type_fa"` // "پیش‌فاکتور رسمی" or "صورتحساب رسمی فروش کالا و خدمات"
+	IssueDate                time.Time         `json:"issue_date"`
+	IssueDateJalali          string            `json:"issue_date_jalali"`
+	PaidAt                   *time.Time        `json:"paid_at,omitempty"`
+	PaidAtJalali             string            `json:"paid_at_jalali,omitempty"`
+	PaymentMethod            string            `json:"payment_method"`
+	PaymentMethodFA          string            `json:"payment_method_fa"`
+	PaymentRefID             string            `json:"payment_ref_id,omitempty"`
+	PaymentAuthority         string            `json:"payment_authority,omitempty"`
+	PaymentStatus            string            `json:"payment_status"`
+	PaymentStatusFA          string            `json:"payment_status_fa"`
+	Seller                   SellerBillingInfo `json:"seller"`
+	Buyer                    BuyerBillingInfo  `json:"buyer"`
+	Items                    []InvoiceItemDTO  `json:"items"`
+	SubtotalToman            int64             `json:"subtotal_toman"`
+	TotalDiscountToman       int64             `json:"total_discount_toman"`
+	AmountAfterDiscountToman int64             `json:"amount_after_discount_toman"`
+	TaxRatePercent           int               `json:"tax_rate_percent"`
+	TotalTaxToman            int64             `json:"total_tax_toman"`
+	FinalTotalToman          int64             `json:"final_total_toman"`
+	FinalTotalTomanWords     string            `json:"final_total_toman_words"`
+	FinalTotalRials          int64             `json:"final_total_rials"`
+	Notes                    string            `json:"notes"`
 }
 
 type UpdateBuyerInvoiceRequest struct {
@@ -1222,23 +1265,23 @@ type UpdateBuyerInvoiceRequest struct {
 }
 
 type BillingSettingsDTO struct {
-	SellerCompanyName string `json:"seller_company_name"`
-	SellerBrandFA     string `json:"seller_brand_fa"`
-	SellerNationalID  string `json:"seller_national_id"`
-	SellerEconomicCode string `json:"seller_economic_code"`
+	SellerCompanyName    string `json:"seller_company_name"`
+	SellerBrandFA        string `json:"seller_brand_fa"`
+	SellerNationalID     string `json:"seller_national_id"`
+	SellerEconomicCode   string `json:"seller_economic_code"`
 	SellerRegistrationNo string `json:"seller_registration_no"`
-	SellerPostalCode  string `json:"seller_postal_code"`
-	SellerProvince    string `json:"seller_province"`
-	SellerCity        string `json:"seller_city"`
-	SellerAddress     string `json:"seller_address"`
-	SellerPhone       string `json:"seller_phone"`
-	SellerEmail       string `json:"seller_email"`
-	SellerWebsite     string `json:"seller_website"`
-	VATPercent        int    `json:"vat_percent"`
-	VATEnabled        bool   `json:"vat_enabled"`
-	InvoiceNotes      string `json:"invoice_notes"`
-	TaxMemoryID       string `json:"tax_memory_id"`
-	StampSignatureURL string `json:"stamp_signature_url"`
+	SellerPostalCode     string `json:"seller_postal_code"`
+	SellerProvince       string `json:"seller_province"`
+	SellerCity           string `json:"seller_city"`
+	SellerAddress        string `json:"seller_address"`
+	SellerPhone          string `json:"seller_phone"`
+	SellerEmail          string `json:"seller_email"`
+	SellerWebsite        string `json:"seller_website"`
+	VATPercent           int    `json:"vat_percent"`
+	VATEnabled           bool   `json:"vat_enabled"`
+	InvoiceNotes         string `json:"invoice_notes"`
+	TaxMemoryID          string `json:"tax_memory_id"`
+	StampSignatureURL    string `json:"stamp_signature_url"`
 }
 
 type UpdateBillingSettingsRequest struct {
@@ -1296,8 +1339,8 @@ type AdminListCustomersRequest struct {
 	HasBalance       *bool  `form:"has_balance" json:"has_balance"`
 	HasReferral      *bool  `form:"has_referral" json:"has_referral"`
 	ProfileCompleted *bool  `form:"profile_completed" json:"profile_completed"`
-	Tier             string `form:"tier" json:"tier"`     // "all", "standard", "colleague", "vip"
-	SortBy           string `form:"sort_by" json:"sort_by"` // "created_at", "last_login_at", "total_spent", "balance", "referral_balance"
+	Tier             string `form:"tier" json:"tier"`             // "all", "standard", "colleague", "vip"
+	SortBy           string `form:"sort_by" json:"sort_by"`       // "created_at", "last_login_at", "total_spent", "balance", "referral_balance"
 	SortOrder        string `form:"sort_order" json:"sort_order"` // "desc", "asc"
 	Page             int    `form:"page,default=1" json:"page"`
 	PageSize         int    `form:"page_size,default=15" json:"page_size"`
@@ -1336,22 +1379,22 @@ type AdminReferredUserItem struct {
 }
 
 type AdminCustomerAffiliateStats struct {
-	ReferralCode               string                    `json:"referral_code"`
-	ReferredCount              int64                     `json:"referred_count"`
-	TotalCommissionToman       int64                     `json:"total_commission_toman"`
-	TransferredCommissionToman int64                     `json:"transferred_commission_toman"`
-	AvailableCommissionToman   int64                     `json:"available_commission_toman"`
-	ReferredUsers              []AdminReferredUserItem   `json:"referred_users"`
+	ReferralCode               string                     `json:"referral_code"`
+	ReferredCount              int64                      `json:"referred_count"`
+	TotalCommissionToman       int64                      `json:"total_commission_toman"`
+	TransferredCommissionToman int64                      `json:"transferred_commission_toman"`
+	AvailableCommissionToman   int64                      `json:"available_commission_toman"`
+	ReferredUsers              []AdminReferredUserItem    `json:"referred_users"`
 	Commissions                []model.ReferralCommission `json:"commissions"`
 }
 
 type AdminCustomerDetail360Response struct {
-	Customer          AdminCustomerListItem       `json:"customer"`
-	WalletTransactions []model.Transaction        `json:"wallet_transactions"`
-	Orders            []AdminCustomerOrderBrief   `json:"orders"`
-	VirtualNumbers    []model.VirtualNumberOrder  `json:"virtual_numbers"`
-	AffiliateStats    AdminCustomerAffiliateStats `json:"affiliate_stats"`
-	AuditLogs         []model.AdminActionLog      `json:"audit_logs"`
+	Customer           AdminCustomerListItem       `json:"customer"`
+	WalletTransactions []model.Transaction         `json:"wallet_transactions"`
+	Orders             []AdminCustomerOrderBrief   `json:"orders"`
+	VirtualNumbers     []model.VirtualNumberOrder  `json:"virtual_numbers"`
+	AffiliateStats     AdminCustomerAffiliateStats `json:"affiliate_stats"`
+	AuditLogs          []model.AdminActionLog      `json:"audit_logs"`
 }
 
 type AdminAdjustCustomerWalletRequest struct {
@@ -1434,8 +1477,77 @@ type AdminUpdateProductRequest struct {
 	FeaturesJSON        *string                `json:"features_json"`
 }
 
+type GoogleSocialLoginRequest struct {
+	IDToken string `json:"id_token" binding:"required"`
+}
 
+type GitHubSocialLoginRequest struct {
+	Code string `json:"code" binding:"required"`
+}
 
+type UpsertPricingRuleRequest struct {
+	Name             string   `json:"name" binding:"required"`
+	ScopeType        string   `json:"scope_type" binding:"required"` // global, source, group, product
+	ScopeKey         string   `json:"scope_key"`
+	MarginPercent    *float64 `json:"margin_percent"`
+	FixedMarkupToman *int64   `json:"fixed_markup_toman"`
+	MinPriceToman    *int64   `json:"min_price_toman"`
+	MaxPriceToman    *int64   `json:"max_price_toman"`
+	RoundingStep     *int     `json:"rounding_step"`
+	Priority         int      `json:"priority"`
+	Enabled          *bool    `json:"enabled"`
+}
 
+type UpsertProductSourceBindingRequest struct {
+	SourceKey  string `json:"source_key" binding:"required"`
+	ExternalID string `json:"external_id" binding:"required"`
+	Priority   int    `json:"priority"`
+	Enabled    *bool  `json:"enabled"`
+}
 
+type BulkImportSupplierProductsRequest struct {
+	SourceKey        string `json:"source_key" binding:"required"`
+	Category         string `json:"category"`
+	GroupTag         string `json:"group_tag"`
+	DeliveryStrategy string `json:"delivery_strategy"`
+}
 
+type BulkImportSupplierProductsResponse struct {
+	Success    bool     `json:"success"`
+	Imported   int      `json:"imported"`
+	Skipped    int      `json:"skipped"`
+	ProductIDs []string `json:"product_ids,omitempty"`
+}
+
+type CreateSupplierTopupRequest struct {
+	Currency  string  `json:"currency"`
+	Amount    float64 `json:"amount" binding:"required"`
+	Reference string  `json:"reference"`
+	Note      string  `json:"note"`
+}
+
+type ProfitReportRequest struct {
+	GroupBy string `json:"group_by"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+}
+
+type ProfitReportRow struct {
+	GroupKey      string  `json:"group_key"`
+	RevenueToman  int64   `json:"revenue_toman"`
+	CostToman     int64   `json:"cost_toman"`
+	ProfitToman   int64   `json:"profit_toman"`
+	MarginPercent float64 `json:"margin_percent"`
+	OrdersCount   int64   `json:"orders_count"`
+	Quantity      int64   `json:"quantity"`
+}
+
+type ProfitReportResponse struct {
+	GroupBy            string            `json:"group_by"`
+	TotalRevenueToman  int64             `json:"total_revenue_toman"`
+	TotalCostToman     int64             `json:"total_cost_toman"`
+	TotalProfitToman   int64             `json:"total_profit_toman"`
+	TotalMarginPercent float64           `json:"total_margin_percent"`
+	TotalOrders        int64             `json:"total_orders"`
+	Items              []ProfitReportRow `json:"items"`
+}

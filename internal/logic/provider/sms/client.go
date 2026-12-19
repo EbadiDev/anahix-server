@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -142,7 +143,7 @@ func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInf
 	}
 	c.mu.RUnlock()
 
-	url := fmt.Sprintf("%s/guest/prices?product=%s", c.baseURL, product)
+	url := fmt.Sprintf("%s/guest/prices?product=%s", c.baseURL, url.QueryEscape(product))
 	resp, err := c.httpClient.Get(url)
 	if err != nil {
 		c.mu.RLock()
@@ -236,43 +237,11 @@ func (c *Client) BuyActivation(apiKey, country, operator, product string) (*Orde
 		operator = "any"
 	}
 
-	// Mock mode fallback when admin has not set API key yet
 	if apiKey == "" {
-		mockID := time.Now().UnixNano() % 10000000
-		phonePrefix := map[string]string{
-			"england":     "+447911",
-			"germany":     "+49151",
-			"france":      "+33612",
-			"netherlands": "+31628",
-			"sweden":      "+46701",
-			"usa":         "+12025",
-			"canada":      "+14165",
-			"indonesia":   "+62812",
-			"malaysia":    "+6012",
-		}
-		prefix := phonePrefix[country]
-		if prefix == "" {
-			prefix = "+447900"
-		}
-
-		phone := fmt.Sprintf("%s%05d", prefix, mockID%100000)
-		expires := time.Now().Add(15 * time.Minute).Format(time.RFC3339)
-		return &OrderResponse{
-			ID:        mockID,
-			Phone:     phone,
-			Operator:  "smart",
-			Product:   product,
-			Price:     18.5,
-			Status:    "PENDING",
-			Expires:   expires,
-			SMS:       []SMSItem{},
-			CreatedAt: time.Now().Format(time.RFC3339),
-			Country:   country,
-			IsMock:    true,
-		}, nil
+		return nil, ErrNoAPIKey
 	}
 
-	url := fmt.Sprintf("%s/user/buy/activation/%s/%s/%s", c.baseURL, country, operator, product)
+	url := fmt.Sprintf("%s/user/buy/activation/%s/%s/%s", c.baseURL, url.PathEscape(country), url.PathEscape(operator), url.PathEscape(product))
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -314,32 +283,8 @@ func (c *Client) BuyActivation(apiKey, country, operator, product string) (*Orde
 func (c *Client) CheckOrder(apiKey string, orderID int64, createdAt time.Time, product string) (*OrderResponse, error) {
 	apiKey = strings.TrimSpace(apiKey)
 
-	// Mock mode behavior
 	if apiKey == "" {
-		elapsed := time.Since(createdAt)
-		status := "PENDING"
-		var sms []SMSItem
-
-		if elapsed > 12*time.Second {
-			status = "RECEIVED"
-			otpCode := fmt.Sprintf("%05d", (orderID*7)%90000+10000)
-			sms = append(sms, SMSItem{
-				ID:        orderID + 100,
-				CreatedAt: time.Now().Format(time.RFC3339),
-				Date:      time.Now().Format("2006-01-02 15:04:05"),
-				Sender:    strings.ToUpper(product),
-				Text:      fmt.Sprintf("Your %s verification code is: %s. Valid for 5 minutes.", strings.ToUpper(product), otpCode),
-				Code:      otpCode,
-			})
-		}
-
-		return &OrderResponse{
-			ID:      orderID,
-			Status:  status,
-			SMS:     sms,
-			IsMock:  true,
-			Expires: createdAt.Add(15 * time.Minute).Format(time.RFC3339),
-		}, nil
+		return nil, ErrNoAPIKey
 	}
 
 	url := fmt.Sprintf("%s/user/check/%d", c.baseURL, orderID)
@@ -379,7 +324,7 @@ func (c *Client) CheckOrder(apiKey string, orderID int64, createdAt time.Time, p
 func (c *Client) FinishOrder(apiKey string, orderID int64) error {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return nil
+		return ErrNoAPIKey
 	}
 
 	url := fmt.Sprintf("%s/user/finish/%d", c.baseURL, orderID)
@@ -395,6 +340,10 @@ func (c *Client) FinishOrder(apiKey string, orderID int64) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("SMS provider error (%d): %s", resp.StatusCode, string(body))
+	}
 	return nil
 }
 
@@ -402,7 +351,7 @@ func (c *Client) FinishOrder(apiKey string, orderID int64) error {
 func (c *Client) CancelOrder(apiKey string, orderID int64) error {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return nil
+		return ErrNoAPIKey
 	}
 
 	url := fmt.Sprintf("%s/user/cancel/%d", c.baseURL, orderID)
@@ -418,5 +367,9 @@ func (c *Client) CancelOrder(apiKey string, orderID int64) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("SMS provider error (%d): %s", resp.StatusCode, string(body))
+	}
 	return nil
 }

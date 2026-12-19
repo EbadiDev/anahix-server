@@ -17,18 +17,18 @@ const (
 )
 
 type AdminUser struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	Username     string         `gorm:"size:60;uniqueIndex;not null" json:"username"`
-	PasswordHash string         `gorm:"size:255;not null" json:"-"`
-	FullName     string         `gorm:"size:120" json:"full_name"`
+	ID             uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	Username       string         `gorm:"size:60;uniqueIndex;not null" json:"username"`
+	PasswordHash   string         `gorm:"size:255;not null" json:"-"`
+	FullName       string         `gorm:"size:120" json:"full_name"`
 	Role           AdminRole      `gorm:"size:30;not null;default:'operator'" json:"role"`
 	IsActive       bool           `gorm:"default:true;index" json:"is_active"`
 	BlockReason    string         `gorm:"size:255" json:"block_reason,omitempty"`
 	FailedAttempts int            `gorm:"default:0" json:"failed_attempts"`
 	LastLoginAt    *time.Time     `json:"last_login_at,omitempty"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
+	DeletedAt      gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (a *AdminUser) BeforeCreate(tx *gorm.DB) error {
@@ -67,4 +67,29 @@ func (b *BannedIP) BeforeCreate(tx *gorm.DB) error {
 		b.ID = uuid.New()
 	}
 	return nil
+}
+
+// LoginAttempt stores persistent failed-login counters and temporary lockouts.
+// Scopes are namespaced (e.g. admin_account, admin_ip) so the same table can be
+// reused by other login surfaces without key collisions.
+type LoginAttempt struct {
+	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	Scope          string     `gorm:"size:40;not null;uniqueIndex:idx_login_attempt_scope_identifier" json:"scope"`
+	Identifier     string     `gorm:"size:190;not null;uniqueIndex:idx_login_attempt_scope_identifier" json:"identifier"`
+	FailedAttempts int        `gorm:"not null;default:0" json:"failed_attempts"`
+	LockedUntil    *time.Time `json:"locked_until,omitempty"`
+	LastFailedAt   *time.Time `json:"last_failed_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+func (l *LoginAttempt) BeforeCreate(tx *gorm.DB) error {
+	if l.ID == uuid.Nil {
+		l.ID = uuid.New()
+	}
+	return nil
+}
+
+func (*LoginAttempt) TableName() string {
+	return "login_attempts"
 }

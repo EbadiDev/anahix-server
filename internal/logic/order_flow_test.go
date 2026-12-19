@@ -86,11 +86,20 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	}
 
 	// 3. Customer 1 places order -> Stock allocated
+	mkCustomer := func(phone string) model.Customer {
+		c := model.Customer{ID: uuid.New(), Phone: phone, IsActive: true, BalanceToman: 2000000}
+		svcCtx.DB.Create(&c)
+		return c
+	}
+	c1 := mkCustomer("09121111111")
+	c2 := mkCustomer("09122222222")
+	c3 := mkCustomer("09123333333")
 	publicOrderLogic := public.NewOrderLogic(ctx, svcCtx)
 	order1, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
-		ProductID:     prodID.String(),
-		CustomerPhone: "09121111111",
-		PaymentMethod: "zarinpal",
+		ProductID:      prodID.String(),
+		CustomerPhone:  c1.Phone,
+		AuthCustomerID: &c1.ID,
+		PaymentMethod:  "balance",
 	})
 	if err != nil {
 		t.Fatalf("Customer 1 order failed: %v", err)
@@ -101,9 +110,10 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 
 	// 4. Customer 2 places order -> Stock allocated
 	order2, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
-		ProductID:     prodID.String(),
-		CustomerPhone: "09122222222",
-		PaymentMethod: "zarinpal",
+		ProductID:      prodID.String(),
+		CustomerPhone:  c2.Phone,
+		AuthCustomerID: &c2.ID,
+		PaymentMethod:  "balance",
 	})
 	if err != nil {
 		t.Fatalf("Customer 2 order failed: %v", err)
@@ -114,9 +124,10 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 
 	// 5. Customer 3 places order -> MUST FAIL with OutOfStock!
 	_, err = publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
-		ProductID:     prodID.String(),
-		CustomerPhone: "09123333333",
-		PaymentMethod: "zarinpal",
+		ProductID:      prodID.String(),
+		CustomerPhone:  c3.Phone,
+		AuthCustomerID: &c3.ID,
+		PaymentMethod:  "balance",
 	})
 	if err == nil {
 		t.Fatal("Expected OutOfStock error for Customer 3, but order succeeded!")
@@ -172,12 +183,15 @@ func TestModeCOnAccountUpgradeAndTwoFactorHandshake(t *testing.T) {
 	svcCtx.DB.Create(&chatgptProduct)
 
 	// 2. Customer creates order with their private account credentials
+	cust3 := model.Customer{ID: uuid.New(), Phone: "09351234567", Email: "customer@gmail.com", IsActive: true, BalanceToman: 3000000}
+	svcCtx.DB.Create(&cust3)
 	publicOrderLogic := public.NewOrderLogic(ctx, svcCtx)
 	orderResp, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
 		ProductID:               prodID.String(),
-		CustomerPhone:           "09351234567",
+		CustomerPhone:           cust3.Phone,
 		CustomerEmail:           "customer@gmail.com",
-		PaymentMethod:           "zarinpal",
+		AuthCustomerID:          &cust3.ID,
+		PaymentMethod:           "balance",
 		CustomerAccountEmail:    "customer@gmail.com",
 		CustomerAccountPassword: "SuperSecretPassword123!",
 		CustomerNotes:           "لطفا پلن سالانه فعال نشود، ماهانه باشد",
@@ -251,28 +265,28 @@ func TestPaymentMethodsListWithBalanceDefault(t *testing.T) {
 	// Seed payment methods
 	payments := []model.Payment{
 		{
-			Id:          -1,
-			Name:        "Balance",
-			NameFA:      "کیف پول / موجودی حساب",
-			Platform:    model.PlatformBalance,
-			Enable:      true,
-			Sort:        0,
+			Id:       -1,
+			Name:     "Balance",
+			NameFA:   "کیف پول / موجودی حساب",
+			Platform: model.PlatformBalance,
+			Enable:   true,
+			Sort:     0,
 		},
 		{
-			Id:          1,
-			Name:        "ZarinPal",
-			NameFA:      "زرین‌پال",
-			Platform:    model.PlatformZarinpal,
-			Enable:      true,
-			Sort:        1,
+			Id:       1,
+			Name:     "ZarinPal",
+			NameFA:   "زرین‌پال",
+			Platform: model.PlatformZarinpal,
+			Enable:   true,
+			Sort:     1,
 		},
 		{
-			Id:          2,
-			Name:        "DisabledGateway",
-			NameFA:      "درگاه غیرفعال",
-			Platform:    model.PlatformCrypto,
-			Enable:      false,
-			Sort:        2,
+			Id:       2,
+			Name:     "DisabledGateway",
+			NameFA:   "درگاه غیرفعال",
+			Platform: model.PlatformCrypto,
+			Enable:   false,
+			Sort:     2,
 		},
 	}
 	for _, p := range payments {
@@ -285,8 +299,8 @@ func TestPaymentMethodsListWithBalanceDefault(t *testing.T) {
 		t.Fatalf("Failed to list payment methods: %v", err)
 	}
 
-	if len(methods) != 2 {
-		t.Fatalf("Expected 2 active payment methods, got %d", len(methods))
+	if len(methods) != 1 {
+		t.Fatalf("Expected 1 active implemented payment method, got %d", len(methods))
 	}
 
 	// Verify Balance is the default first method with ID = -1

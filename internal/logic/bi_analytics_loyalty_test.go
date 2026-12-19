@@ -95,9 +95,10 @@ func TestBIAnalyticsAndLoyaltySystem(t *testing.T) {
 	// 4. Test Order Creation with Automatic Loyalty Discount
 	orderLogic := public.NewOrderLogic(ctx, svcCtx)
 	createReq := types.CreateOrderRequest{
-		ProductID:     prod1ID.String(),
-		CustomerPhone: custPhone,
-		PaymentMethod: string(model.PaymentMethodBalance), // Paid instantly with wallet
+		ProductID:      prod1ID.String(),
+		CustomerPhone:  custPhone,
+		AuthCustomerID: &cust.ID,
+		PaymentMethod:  string(model.PaymentMethodBalance), // Paid instantly with wallet
 	}
 
 	orderRes, err := orderLogic.CreateOrder(&createReq)

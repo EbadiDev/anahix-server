@@ -30,6 +30,7 @@ func NewManager() *Manager {
 	m.RegisterAdapter(&LootPagluAdapter{})
 	m.RegisterAdapter(&JeroAccountsAdapter{})
 	m.RegisterAdapter(&SupremeLeaderAdapter{})
+	m.RegisterAdapter(&AISUBSAdapter{})
 
 	return m
 }
@@ -58,7 +59,7 @@ func (m *Manager) ListAdapters() []FulfillmentAdapter {
 	defer m.mu.RUnlock()
 	list := make([]FulfillmentAdapter, 0, len(m.adapters))
 	// Return in consistent order
-	keys := []string{ProviderInsightX, ProviderStackVault, ProviderLootPaglu, ProviderJeroAccounts, ProviderSupremeLeader}
+	keys := []string{ProviderInsightX, ProviderStackVault, ProviderLootPaglu, ProviderJeroAccounts, ProviderSupremeLeader, ProviderAISUBS}
 	for _, k := range keys {
 		if a, ok := m.adapters[k]; ok {
 			list = append(list, a)

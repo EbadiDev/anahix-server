@@ -58,8 +58,8 @@ func (l *NotificationLogic) ListNotifications(customerIDStr string) (*types.Noti
 			{
 				ID:         uuid.New(),
 				CustomerID: custUUID,
-				Title:      "پروتکل امنیتی Zeroize فعال است",
-				Message:    "تمامی اطلاعات هویتی و سشن‌های شما تحت استاندارد رمزنگاری AES-256 محافظت شده و هیچ‌گونه رمز عبوری در سرور باقی نخواهد ماند.",
+				Title:      "نکته امنیتی حساب کاربری",
+				Message:    "برای حفظ امنیت حساب، رمز عبور و کدهای تایید خود را در اختیار دیگران قرار ندهید.",
 				Type:       "security",
 				Link:       "/profile?tab=security",
 				IsRead:     false,

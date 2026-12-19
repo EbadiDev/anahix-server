@@ -1,14 +1,19 @@
 package upload
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +58,56 @@ const (
 	MaxMediaVideoSize = 100 * 1024 * 1024 // 100MB for video tutorials
 )
 
+func allowedDetectedMime(ext, detected string) bool {
+	switch ext {
+	case ".png":
+		return detected == "image/png"
+	case ".jpg", ".jpeg":
+		return detected == "image/jpeg"
+	case ".webp":
+		return detected == "image/webp" || detected == "application/octet-stream"
+	case ".gif":
+		return detected == "image/gif"
+	case ".pdf":
+		return detected == "application/pdf"
+	case ".zip":
+		return detected == "application/zip" || detected == "application/x-zip-compressed" || detected == "application/octet-stream"
+	case ".txt", ".log":
+		return strings.HasPrefix(detected, "text/") || detected == "application/octet-stream"
+	case ".mp4":
+		return detected == "video/mp4"
+	case ".webm":
+		return detected == "video/webm" || detected == "application/octet-stream"
+	case ".mov":
+		return detected == "video/quicktime" || detected == "application/octet-stream"
+	case ".ogg":
+		return strings.HasPrefix(detected, "audio/ogg") || strings.HasPrefix(detected, "video/ogg") || detected == "application/ogg" || detected == "application/octet-stream"
+	case ".m4v":
+		return detected == "video/mp4" || detected == "video/x-m4v" || detected == "application/octet-stream"
+	default:
+		return false
+	}
+}
+
+// validateContent sniffs the uploaded bytes and ensures the real MIME type
+// matches the claimed extension. It rewinds the reader for copying.
+func validateContent(src multipart.File, ext string) (string, error) {
+	head := make([]byte, 512)
+	n, _ := src.Read(head)
+	if seeker, ok := src.(io.Seeker); ok {
+		_, _ = seeker.Seek(0, io.SeekStart)
+	}
+	detected := http.DetectContentType(head[:n])
+	if !allowedDetectedMime(ext, detected) {
+		return "", errors.New("نوع محتوای فایل با پسوند آن مطابقت ندارد")
+	}
+	return detected, nil
+}
+
+func copyWithLimit(dst *os.File, src io.Reader, max int64) (int64, error) {
+	return io.Copy(dst, io.LimitReader(src, max+1))
+}
+
 // SaveTicketAttachment validates and stores an uploaded ticket file
 func SaveTicketAttachment(fileHeader *multipart.FileHeader) (*types.UploadAttachmentResponse, error) {
 	if fileHeader == nil {
@@ -73,36 +128,42 @@ func SaveTicketAttachment(fileHeader *multipart.FileHeader) (*types.UploadAttach
 		return nil, fmt.Errorf("خطا در ایجاد پوشه ذخیره‌سازی: %w", err)
 	}
 
-	// Generate safe random unique filename
-	randomBytes := make([]byte, 8)
-	_, _ = rand.Read(randomBytes)
-	uniqueFileName := fmt.Sprintf("%d_%s%s", time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
-	dstPath := filepath.Join(UploadDirectory, uniqueFileName)
-
+	// Validate actual content type before writing anything to disk
 	src, err := fileHeader.Open()
 	if err != nil {
 		return nil, fmt.Errorf("خطا در باز کردن فایل ارسالی: %w", err)
 	}
 	defer src.Close()
+	mimeType, err := validateContent(src, ext)
+	if err != nil {
+		return nil, err
+	}
 
-	dst, err := os.Create(dstPath)
+	// Generate safe random unique filename
+	randomBytes := make([]byte, 8)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return nil, fmt.Errorf("خطا در تولید نام فایل: %w", err)
+	}
+	uniqueFileName := fmt.Sprintf("%d_%s%s", time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
+	dstPath := filepath.Join(UploadDirectory, uniqueFileName)
+
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("خطا در ایجاد فایل روی دیسک: %w", err)
 	}
-	defer dst.Close()
-
-	written, err := io.Copy(dst, src)
+	written, err := copyWithLimit(dst, src, MaxFileSize)
+	closeErr := dst.Close()
 	if err != nil {
+		_ = os.Remove(dstPath)
 		return nil, fmt.Errorf("خطا در ذخیره‌سازی فایل: %w", err)
 	}
-
-	mimeType := fileHeader.Header.Get("Content-Type")
-	if mimeType == "" {
-		if imageExtensions[ext] {
-			mimeType = "image/" + strings.TrimPrefix(ext, ".")
-		} else {
-			mimeType = "application/octet-stream"
-		}
+	if closeErr != nil {
+		_ = os.Remove(dstPath)
+		return nil, fmt.Errorf("خطا در ذخیره‌سازی فایل: %w", closeErr)
+	}
+	if written > MaxFileSize {
+		_ = os.Remove(dstPath)
+		return nil, errors.New("حجم فایل بیش از حد مجاز است")
 	}
 
 	return &types.UploadAttachmentResponse{
@@ -152,8 +213,26 @@ func SaveMediaFile(fileHeader *multipart.FileHeader) (*types.UploadAttachmentRes
 		return nil, fmt.Errorf("خطا در ایجاد پوشه ذخیره‌سازی: %w", err)
 	}
 
+	src, err := fileHeader.Open()
+	if err != nil {
+		return nil, fmt.Errorf("خطا در باز کردن فایل ارسالی: %w", err)
+	}
+	defer src.Close()
+	mimeType, err := validateContent(src, ext)
+	if err != nil {
+		return nil, err
+	}
+	if isImg && !strings.HasPrefix(mimeType, "image/") {
+		return nil, errors.New("فایل تصویری نامعتبر است")
+	}
+	if isVideo && !strings.HasPrefix(mimeType, "video/") && mimeType != "application/octet-stream" {
+		return nil, errors.New("فایل ویدیویی نامعتبر است")
+	}
+
 	randomBytes := make([]byte, 8)
-	_, _ = rand.Read(randomBytes)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return nil, fmt.Errorf("خطا در تولید نام فایل: %w", err)
+	}
 	prefix := "media_"
 	if isVideo {
 		prefix = "video_"
@@ -161,32 +240,23 @@ func SaveMediaFile(fileHeader *multipart.FileHeader) (*types.UploadAttachmentRes
 	uniqueFileName := fmt.Sprintf("%s%d_%s%s", prefix, time.Now().Unix(), hex.EncodeToString(randomBytes), ext)
 	dstPath := filepath.Join(MediaUploadDirectory, uniqueFileName)
 
-	src, err := fileHeader.Open()
-	if err != nil {
-		return nil, fmt.Errorf("خطا در باز کردن فایل ارسالی: %w", err)
-	}
-	defer src.Close()
-
-	dst, err := os.Create(dstPath)
+	dst, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("خطا در ایجاد فایل: %w", err)
 	}
-	defer dst.Close()
-
-	written, err := io.Copy(dst, src)
+	written, err := copyWithLimit(dst, src, maxAllowed)
+	closeErr := dst.Close()
 	if err != nil {
+		_ = os.Remove(dstPath)
 		return nil, fmt.Errorf("خطا در ذخیره‌سازی: %w", err)
 	}
-
-	mimeType := fileHeader.Header.Get("Content-Type")
-	if mimeType == "" {
-		if isImg {
-			mimeType = "image/" + strings.TrimPrefix(ext, ".")
-		} else if isVideo {
-			mimeType = "video/" + strings.TrimPrefix(ext, ".")
-		} else {
-			mimeType = "application/octet-stream"
-		}
+	if closeErr != nil {
+		_ = os.Remove(dstPath)
+		return nil, fmt.Errorf("خطا در ذخیره‌سازی: %w", closeErr)
+	}
+	if written > maxAllowed {
+		_ = os.Remove(dstPath)
+		return nil, errors.New("حجم فایل بیش از حد مجاز است")
 	}
 
 	return &types.UploadAttachmentResponse{
@@ -198,4 +268,64 @@ func SaveMediaFile(fileHeader *multipart.FileHeader) (*types.UploadAttachmentRes
 		IsImage:  isImg,
 		IsVideo:  isVideo,
 	}, nil
+}
+
+const TicketURLPrefix = "/uploads/tickets/"
+
+// NormalizeTicketURL strips query strings/signature params from a stored ticket URL.
+func NormalizeTicketURL(fileURL string) string {
+	u := strings.TrimSpace(fileURL)
+	if i := strings.Index(u, "?"); i >= 0 {
+		u = u[:i]
+	}
+	if i := strings.Index(u, "#"); i >= 0 {
+		u = u[:i]
+	}
+	return u
+}
+
+func signTicketName(filename, secret string, exp int64) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(filename + "|" + strconv.FormatInt(exp, 10)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// SignTicketURL appends an HMAC expiry signature to a ticket attachment URL.
+func SignTicketURL(fileURL, secret string, ttl time.Duration) string {
+	clean := NormalizeTicketURL(fileURL)
+	if !strings.HasPrefix(clean, TicketURLPrefix) || strings.TrimSpace(secret) == "" {
+		return clean
+	}
+	filename := strings.TrimPrefix(clean, TicketURLPrefix)
+	exp := time.Now().Add(ttl).Unix()
+	sig := signTicketName(filename, secret, exp)
+	return clean + "?exp=" + strconv.FormatInt(exp, 10) + "&sig=" + sig
+}
+
+// VerifyTicketRequest validates the expiry + HMAC signature of a ticket file request.
+func VerifyTicketRequest(requestPath, secret string, query url.Values) bool {
+	if !strings.HasPrefix(requestPath, TicketURLPrefix) || strings.TrimSpace(secret) == "" {
+		return false
+	}
+	filename := strings.TrimPrefix(requestPath, TicketURLPrefix)
+	filename = strings.TrimPrefix(filename, "/")
+	if filename == "" || strings.Contains(filename, "/") || strings.Contains(filename, "..") {
+		return false
+	}
+	exp, err := strconv.ParseInt(query.Get("exp"), 10, 64)
+	if err != nil || time.Now().Unix() > exp {
+		return false
+	}
+	expected := signTicketName(filename, secret, exp)
+	provided := query.Get("sig")
+	return len(provided) == len(expected) && hmac.Equal([]byte(provided), []byte(expected))
+}
+
+// SignedTicketResponse returns a response with a signed ticket URL.
+func SignedTicketResponse(resp *types.UploadAttachmentResponse, secret string, ttl time.Duration) *types.UploadAttachmentResponse {
+	if resp == nil {
+		return nil
+	}
+	resp.FileURL = SignTicketURL(resp.FileURL, secret, ttl)
+	return resp
 }

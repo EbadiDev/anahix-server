@@ -3,6 +3,7 @@ package model
 import (
 	"time"
 
+	"github.com/EbadiDev/anahix-server/pkg/secretstore"
 	"gorm.io/gorm"
 )
 
@@ -34,4 +35,27 @@ type Payment struct {
 
 func (*Payment) TableName() string {
 	return "payment"
+}
+
+// BeforeSave encrypts payment gateway configuration JSON at rest.
+func (p *Payment) BeforeSave(tx *gorm.DB) error {
+	if p.Config != "" && p.Config != "{}" && !secretstore.IsEncrypted(p.Config) {
+		enc, err := secretstore.Encrypt(p.Config)
+		if err != nil {
+			return err
+		}
+		p.Config = enc
+	}
+	return nil
+}
+
+// AfterFind decrypts payment gateway configuration for application use.
+func (p *Payment) AfterFind(tx *gorm.DB) error {
+	if secretstore.IsEncrypted(p.Config) {
+		dec, err := secretstore.Decrypt(p.Config)
+		if err == nil {
+			p.Config = dec
+		}
+	}
+	return nil
 }

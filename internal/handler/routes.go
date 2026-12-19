@@ -1,17 +1,39 @@
 package handler
 
 import (
+	"time"
+
+	"net/http"
+	"strings"
+
 	"github.com/EbadiDev/anahix-server/internal/handler/admin"
 	"github.com/EbadiDev/anahix-server/internal/handler/public"
 	"github.com/EbadiDev/anahix-server/internal/middleware"
 	"github.com/EbadiDev/anahix-server/internal/svc"
+	"github.com/EbadiDev/anahix-server/pkg/upload"
 	"github.com/gin-gonic/gin"
 )
 
 func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
+	middleware.ConfigureRateLimiter(svcCtx.Redis)
 	// Global Middlewares
-	r.Use(middleware.CorsMiddleware())
+	r.Use(middleware.RequestIDMiddleware())
+	r.Use(middleware.SecurityHeadersMiddleware())
+	r.Use(middleware.CorsMiddleware(svcCtx.Config.AllowedOrigins))
 	r.Use(gin.Recovery())
+
+	// Lightweight health/readiness endpoints for load balancers and monitoring
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	r.GET("/readyz", func(c *gin.Context) {
+		sqlDB, err := svcCtx.DB.DB()
+		if err != nil || sqlDB.PingContext(c.Request.Context()) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ready"})
+	})
 
 	pubHandler := public.NewPublicHandler(svcCtx)
 	custAuthHandler := public.NewCustomerAuthHandler(svcCtx)
@@ -30,23 +52,46 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 	admUploadHandler := admin.NewUploadHandler(svcCtx)
 	pubNotifHandler := public.NewNotificationHandler(svcCtx)
 
-	// Static assets serving (Uploaded ticket screenshots and attachments)
-	r.Static("/uploads", "./uploads")
+	// Static media assets (public) with nosniff/sandbox headers and no directory listing
+	uploadsFS := http.FileServer(http.Dir("./uploads"))
+	serveUpload := func(c *gin.Context) {
+		filePath := c.Param("filepath")
+		if strings.Contains(filePath, "..") || strings.HasSuffix(filePath, "/") {
+			c.AbortWithStatus(http.StatusNotFound)
+			return
+		}
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+		uploadsFS.ServeHTTP(c.Writer, c.Request)
+	}
+	r.GET("/uploads/media/*filepath", serveUpload)
+	r.GET("/uploads/tickets/*filepath", func(c *gin.Context) {
+		if !upload.VerifyTicketRequest(c.Request.URL.Path, svcCtx.Config.JWT.AccessSecret, c.Request.URL.Query()) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		serveUpload(c)
+	})
 
 	api := r.Group("/api/v1")
 	{
 		// Customer Authentication (SMS.ir OTP & Multi-Method)
+		api.GET("/init/status", pubHandler.InitStatus)
+		api.POST("/init", middleware.RateLimitByIP(5, time.Minute), pubHandler.InitSetup)
+
 		authGroup := api.Group("/auth")
 		{
-			authGroup.POST("/otp/send", custAuthHandler.SendOTP)
-			authGroup.POST("/otp/verify", custAuthHandler.VerifyOTP)
-			authGroup.POST("/password/login", custAuthHandler.LoginWithPassword)
-			authGroup.POST("/register", custAuthHandler.RegisterWithPassword)
-			authGroup.POST("/social/simulate", custAuthHandler.OAuthSimulate)
-			authGroup.POST("/password/set", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), custAuthHandler.SetPassword)
-			authGroup.GET("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), custAuthHandler.GetMe)
-			authGroup.PUT("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), custAuthHandler.UpdateMe)
-			authGroup.GET("/my-reviews", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.GetMyReviews)
+			authGroup.POST("/otp/send", middleware.RateLimitByIP(5, time.Minute), custAuthHandler.SendOTP)
+			authGroup.POST("/otp/verify", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.VerifyOTP)
+			authGroup.POST("/password/login", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.LoginWithPassword)
+			authGroup.POST("/register", middleware.RateLimitByIP(5, time.Minute), custAuthHandler.RegisterWithPassword)
+			authGroup.POST("/social/simulate", middleware.RateLimitByIP(5, time.Minute), custAuthHandler.OAuthSimulate)
+			authGroup.POST("/social/google", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.LoginWithGoogle)
+			authGroup.POST("/social/github", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.LoginWithGitHub)
+			authGroup.POST("/password/set", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.SetPassword)
+			authGroup.GET("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.GetMe)
+			authGroup.PUT("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.UpdateMe)
+			authGroup.GET("/my-reviews", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.GetMyReviews)
 		}
 
 		// Promotional Banners & Flash Deals
@@ -67,7 +112,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 			products.GET("", pubHandler.ListProducts)
 			products.GET("/:slug", pubHandler.GetProductDetail)
 			products.GET("/:slug/reviews", pubHandler.GetProductReviews)
-			products.GET("/:slug/review-eligibility", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.CheckReviewEligibility)
+			products.GET("/:slug/review-eligibility", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.CheckReviewEligibility)
 		}
 
 		// Public Hierarchical Store Categories
@@ -76,25 +121,25 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 		// Social Proof & Verified Buyer Reviews
 		reviews := api.Group("/reviews")
 		{
-			reviews.POST("", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.SubmitReview)
+			reviews.POST("", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.SubmitReview)
 			reviews.POST("/:id/helpful", pubHandler.VoteReviewHelpful)
 		}
 
 		orders := api.Group("/orders")
 		{
-			orders.POST("", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.CreateOrder)
-			orders.POST("/check-stock", pubHandler.CheckCartStock)
+			orders.POST("", middleware.RateLimitByIP(20, time.Minute), middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.CreateOrder)
+			orders.POST("/check-stock", middleware.RateLimitByIP(30, time.Minute), pubHandler.CheckCartStock)
 			orders.GET("/:order_id", pubHandler.GetOrderDetail)
 			orders.POST("/:order_id/2fa", pubHandler.SubmitTwoFactor)
-			orders.GET("/:order_id/invoice", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.GetOrderInvoice)
-			orders.PUT("/:order_id/invoice-buyer", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.UpdateOrderBuyerInvoice)
+			orders.GET("/:order_id/invoice", middleware.RateLimitByIP(30, time.Minute), middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.GetOrderInvoice)
+			orders.PUT("/:order_id/invoice-buyer", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.UpdateOrderBuyerInvoice)
 		}
 
 		payments := api.Group("/payments")
 		{
 			payments.GET("", pubHandler.ListPaymentMethods)
-			payments.GET("/verify/payping", pubHandler.VerifyPayPingCallback)
-			payments.POST("/verify/payping", pubHandler.VerifyPayPingCallback)
+			payments.GET("/verify/payping", middleware.RateLimitByIP(60, time.Minute), pubHandler.VerifyPayPingCallback)
+			payments.POST("/verify/payping", middleware.RateLimitByIP(60, time.Minute), pubHandler.VerifyPayPingCallback)
 		}
 
 		// Direct top-level IPG redirect callbacks
@@ -109,32 +154,32 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 		coupons := api.Group("/coupons")
 		{
 			coupons.GET("", pubHandler.ListPublicCoupons)
-			coupons.POST("/validate", pubHandler.ValidateCoupon)
+			coupons.POST("/validate", middleware.RateLimitByIP(30, time.Minute), pubHandler.ValidateCoupon)
 		}
 
 		// VIP Club & Loyalty Tiers
 		loyalty := api.Group("/loyalty")
 		{
-			loyalty.GET("/profile", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubLoyaltyHandler.GetMyLoyaltyProfile)
+			loyalty.GET("/profile", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubLoyaltyHandler.GetMyLoyaltyProfile)
 			loyalty.GET("/tiers", pubLoyaltyHandler.ListTiersPublic)
 		}
 
 		// Referrals & Affiliate
 		referrals := api.Group("/referrals")
 		{
-			referrals.GET("/stats", pubHandler.GetReferralStats)
-			referrals.POST("/transfer-to-wallet", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubHandler.TransferReferralCommission)
+			referrals.GET("/stats", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.GetReferralStats)
+			referrals.POST("/transfer-to-wallet", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.TransferReferralCommission)
 		}
 
 		// Customer Wallet Ledger
 		wallet := api.Group("/wallet")
 		{
-			wallet.GET("/ledger", pubHandler.GetWalletLedger)
+			wallet.GET("/ledger", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.GetWalletLedger)
 		}
 
 		// Customer Support & Real-time Ticketing (with attachments & SMS notifications)
 		tickets := api.Group("/tickets")
-		tickets.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret))
+		tickets.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB))
 		{
 			tickets.POST("", pubTicketHandler.CreateTicket)
 			tickets.GET("", pubTicketHandler.ListMyTickets)
@@ -144,12 +189,12 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 			tickets.POST("/:id/rate", pubTicketHandler.RateTicket)
 			tickets.PATCH("/:id/notifications", pubTicketHandler.UpdateNotificationSettings)
 			tickets.PUT("/:id/notifications", pubTicketHandler.UpdateNotificationSettings)
-			tickets.POST("/upload", pubTicketHandler.UploadAttachment)
+			tickets.POST("/upload", middleware.RateLimitByIP(20, time.Minute), pubTicketHandler.UploadAttachment)
 		}
 
 		// In-App Customer Notifications
 		notifs := api.Group("/notifications")
-		notifs.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret))
+		notifs.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB))
 		{
 			notifs.GET("", pubNotifHandler.ListNotifications)
 			notifs.POST("/:id/read", pubNotifHandler.MarkAsRead)
@@ -158,7 +203,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 		// Customer Favorites & Wishlist
 		favorites := api.Group("/favorites")
-		favorites.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret))
+		favorites.Use(middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB))
 		{
 			favorites.POST("/toggle", pubHandler.ToggleFavorite)
 			favorites.GET("", pubHandler.ListFavorites)
@@ -177,8 +222,8 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 		{
 			articles.GET("", pubContentHandler.ListArticles)
 			articles.GET("/:slug", pubContentHandler.GetArticleDetail)
-			articles.POST("/:slug/like", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubContentHandler.LikeArticle)
-			articles.POST("/:slug/comments", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubContentHandler.SubmitComment)
+			articles.POST("/:slug/like", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubContentHandler.LikeArticle)
+			articles.POST("/:slug/comments", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubContentHandler.SubmitComment)
 		}
 
 		// Knowledge Base / Help Center (Guides, Troubleshooting & SLAs)
@@ -186,7 +231,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 		{
 			help.GET("/guides", pubContentHandler.ListHelpGuides)
 			help.GET("/guides/:slug", pubContentHandler.GetHelpGuideDetail)
-			help.POST("/guides/:slug/vote", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), pubContentHandler.VoteHelpGuide)
+			help.POST("/guides/:slug/vote", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubContentHandler.VoteHelpGuide)
 		}
 
 		// Virtual Numbers (5SIM integration)
@@ -195,19 +240,15 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 			vnums.GET("/services", vnumHandler.ListServices)
 			vnums.GET("/countries", vnumHandler.ListCountriesForService)
 			vnums.GET("/catalog", vnumHandler.ListCatalog)
-			vnums.POST("/orders", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), vnumHandler.CreateOrder)
-			vnums.GET("/orders/:order_id", vnumHandler.GetOrderDetail)
-			vnums.POST("/orders/:order_id/cancel", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), vnumHandler.CancelOrder)
-			vnums.POST("/orders/:order_id/finish", middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret), vnumHandler.FinishOrder)
+			vnums.POST("/orders", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), vnumHandler.CreateOrder)
+			vnums.GET("/orders/:order_id", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), vnumHandler.GetOrderDetail)
+			vnums.POST("/orders/:order_id/cancel", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), vnumHandler.CancelOrder)
+			vnums.POST("/orders/:order_id/finish", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), vnumHandler.FinishOrder)
 		}
 
 		// Admin Endpoints
 		adminGroup := api.Group("/admin")
 		{
-			// Auth
-			adminGroup.POST("/auth/login", admHandler.Login)
-			adminGroup.GET("/auth/check-ip", admHandler.CheckIPStatus)
-			adminGroup.POST("/auth/exchange", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret), admHandler.ExchangeCustomerToken)
 
 			// Protected Admin Routes
 			protected := adminGroup.Group("")
@@ -245,15 +286,15 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				protected.POST("/tickets/:id/reply", admHandler.ReplyTicket)
 				protected.PUT("/tickets/:id", admHandler.UpdateTicket)
 				protected.DELETE("/tickets/:id", admHandler.DeleteTicket)
-				protected.POST("/tickets/upload", admHandler.UploadTicketAttachment)
+				protected.POST("/tickets/upload", middleware.RateLimitByIP(30, time.Minute), admHandler.UploadTicketAttachment)
 
 				// 360-Degree Customer Management
 				protected.GET("/customers", admHandler.ListCustomers)
 				protected.GET("/customers/:id", admHandler.GetCustomer360)
-				protected.POST("/customers/:id/wallet-adjust", admHandler.AdjustCustomerWallet)
-				protected.PUT("/customers/:id", admHandler.UpdateCustomer)
+				protected.POST("/customers/:id/wallet-adjust", middleware.RequireAdminRoles("super_admin"), admHandler.AdjustCustomerWallet)
+				protected.PUT("/customers/:id", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateCustomer)
 				protected.POST("/customers/:id/sms", admHandler.SendCustomerSMS)
-				protected.POST("/customers/:id/replace-key", admHandler.ReplaceCustomerOrderKey)
+				protected.POST("/customers/:id/replace-key", middleware.RequireAdminRoles("super_admin"), admHandler.ReplaceCustomerOrderKey)
 
 				// Operator Order Queue Workbench & Enhanced Orders Management
 				protected.GET("/orders", admHandler.ListQueueOrders)
@@ -281,25 +322,25 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 				// Official Corporate Billing & Tax Settings
 				protected.GET("/settings/billing", admHandler.GetBillingSettings)
-				protected.POST("/settings/billing", admHandler.UpdateBillingSettings)
+				protected.POST("/settings/billing", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateBillingSettings)
 
 				// Payment Gateways Management
 				protected.GET("/payments", admHandler.ListPaymentGateways)
-				protected.PUT("/payments/:id", admHandler.UpdatePaymentGateway)
+				protected.PUT("/payments/:id", middleware.RequireAdminRoles("super_admin"), admHandler.UpdatePaymentGateway)
 
 				// SMS Gateway (SMS.ir) Settings & Testing
 				protected.GET("/settings/sms", admHandler.GetSMSSettings)
-				protected.POST("/settings/sms", admHandler.UpdateSMSSettings)
-				protected.POST("/settings/sms/test", admHandler.SendTestSMS)
+				protected.POST("/settings/sms", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateSMSSettings)
+				protected.POST("/settings/sms/test", middleware.RequireAdminRoles("super_admin"), admHandler.SendTestSMS)
 
 				// Virtual Numbers Settings & Management
 				protected.GET("/settings/virtual-numbers", admHandler.GetVirtualNumberSettings)
-				protected.POST("/settings/virtual-numbers", admHandler.UpdateVirtualNumberSettings)
+				protected.POST("/settings/virtual-numbers", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateVirtualNumberSettings)
 				protected.GET("/virtual-numbers/orders", admHandler.ListVirtualOrders)
 
 				// Delivery Engine & Instant Fulfillment Provider Management
 				protected.GET("/settings/instant-delivery", admHandler.GetInstantDeliverySettings)
-				protected.POST("/settings/instant-delivery", admHandler.UpdateInstantDeliverySettings)
+				protected.POST("/settings/instant-delivery", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateInstantDeliverySettings)
 				protected.GET("/delivery/provider-catalog", admHandler.ListProviderCatalog)
 				protected.GET("/delivery/groups", admHandler.ListProductGroups)
 				protected.POST("/delivery/groups/strategy", admHandler.UpdateGroupDeliveryStrategy)
@@ -308,9 +349,30 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 				// Multi-Bot Providers & Fulfillment Hub
 				protected.GET("/providers/settings", admHandler.ListBotProviderSettings)
-				protected.POST("/providers/settings", admHandler.UpdateBotProviderSettings)
+				protected.POST("/providers/settings", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateBotProviderSettings)
 				protected.POST("/providers/test", admHandler.TestBotProviderConnection)
 				protected.GET("/providers/catalog", admHandler.GetBotCatalog)
+				protected.GET("/providers/products", admHandler.ListSupplierProducts)
+				protected.POST("/providers/products/bulk-import", middleware.RequireAdminRoles("super_admin"), admHandler.BulkImportSupplierProducts)
+				protected.GET("/providers/alerts", admHandler.ListSupplierAlerts)
+				protected.POST("/providers/alerts/:id/resolve", middleware.RequireAdminRoles("super_admin"), admHandler.ResolveSupplierAlert)
+				protected.POST("/providers/sync-all", middleware.RequireAdminRoles("super_admin"), admHandler.SyncAllSupplierCatalogs)
+				protected.GET("/providers/:key/topups", admHandler.ListSupplierTopups)
+				protected.POST("/providers/:key/topups", middleware.RequireAdminRoles("super_admin"), admHandler.CreateSupplierTopup)
+				protected.GET("/products/:id/supplier-bindings", admHandler.ListProductSourceBindings)
+				protected.POST("/products/:id/supplier-bindings", middleware.RequireAdminRoles("super_admin"), admHandler.UpsertProductSourceBinding)
+				protected.DELETE("/supplier-bindings/:id", middleware.RequireAdminRoles("super_admin"), admHandler.DeleteProductSourceBinding)
+				protected.GET("/reports/profit", admHandler.GetProfitReport)
+				protected.GET("/providers/aisubs/tools/proxies", admHandler.AISUBSProxies)
+				protected.POST("/providers/aisubs/tools/autoreg", middleware.RequireAdminRoles("super_admin"), admHandler.AISUBSCreateAutoReg)
+				protected.GET("/providers/aisubs/tools/autoreg/:batch", admHandler.AISUBSGetAutoReg)
+				protected.POST("/providers/aisubs/tools/codex", middleware.RequireAdminRoles("super_admin"), admHandler.AISUBSCreateCodex)
+				protected.GET("/providers/aisubs/tools/codex/:batch", admHandler.AISUBSGetCodex)
+				protected.POST("/providers/aisubs/tools/mailbox-otp", middleware.RequireAdminRoles("super_admin"), admHandler.AISUBSMailboxOTP)
+				protected.GET("/pricing-rules", admHandler.ListPricingRules)
+				protected.POST("/pricing-rules", middleware.RequireAdminRoles("super_admin"), admHandler.CreatePricingRule)
+				protected.PUT("/pricing-rules/:id", middleware.RequireAdminRoles("super_admin"), admHandler.UpdatePricingRule)
+				protected.DELETE("/pricing-rules/:id", middleware.RequireAdminRoles("super_admin"), admHandler.DeletePricingRule)
 				protected.POST("/providers/import", admHandler.ImportBotProduct)
 				protected.POST("/providers/sync-inventory", admHandler.SyncInventoryWithBots)
 				protected.POST("/delivery/sync-inventory", admHandler.SyncInventoryWithBots)
@@ -323,7 +385,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 				// Audit & Transaction Logs
 				protected.GET("/logs/transactions", admHandler.ListTransactions)
-				protected.PUT("/logs/transactions/:id/status", admHandler.UpdateTransactionStatus)
+				protected.PUT("/logs/transactions/:id/status", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateTransactionStatus)
 				protected.GET("/logs/actions", admHandler.ListAdminActions)
 
 				// Blog Articles & Knowledge Base Management
@@ -380,7 +442,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				protected.POST("/settings/theme", admThemeHandler.UpdateSettings)
 
 				// Media & Product Images Upload
-				protected.POST("/upload/media", admUploadHandler.UploadMedia)
+				protected.POST("/upload/media", middleware.RateLimitByIP(30, time.Minute), admUploadHandler.UploadMedia)
 
 				// Backward-compatibility aliases
 				protected.GET("/settings/5sim", admHandler.GetVirtualNumberSettings)

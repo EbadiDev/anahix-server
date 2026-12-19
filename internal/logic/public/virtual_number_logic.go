@@ -16,6 +16,7 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/exchangerate"
+	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -128,129 +129,129 @@ var CountryMeta = map[string]struct {
 	Flag   string
 	Code   string
 }{
-	"england":      {"انگلستان", "🇬🇧", "gb"},
-	"usa":          {"ایالات متحده", "🇺🇸", "us"},
-	"germany":      {"آلمان", "🇩🇪", "de"},
-	"netherlands":  {"هلند", "🇳🇱", "nl"},
-	"france":       {"فرانسه", "🇫🇷", "fr"},
-	"sweden":       {"سوئد", "🇸🇪", "se"},
-	"canada":       {"کانادا", "🇨🇦", "ca"},
-	"spain":        {"اسپانیا", "🇪🇸", "es"},
-	"indonesia":    {"اندونزی", "🇮🇩", "id"},
-	"malaysia":     {"مالزی", "🇲🇾", "my"},
-	"thailand":     {"تایلند", "🇹🇭", "th"},
-	"brazil":       {"برزیل", "🇧🇷", "br"},
-	"india":        {"هند", "🇮🇳", "in"},
-	"turkey":       {"ترکیه", "🇹🇷", "tr"},
-	"uae":          {"امارات", "🇦🇪", "ae"},
-	"poland":       {"لهستان", "🇵🇱", "pl"},
-	"georgia":      {"گرجستان", "🇬🇪", "ge"},
-	"romania":      {"رومانی", "🇷🇴", "ro"},
-	"russia":       {"روسیه", "🇷🇺", "ru"},
-	"ukraine":      {"اوکراین", "🇺🇦", "ua"},
-	"philippines":  {"فیلیپین", "🇵🇭", "ph"},
-	"vietnam":      {"ویتنام", "🇻🇳", "vn"},
-	"singapore":    {"سنگاپور", "🇸🇬", "sg"},
-	"australia":    {"استرالیا", "🇦🇺", "au"},
-	"argentina":    {"آرژانتین", "🇦🇷", "ar"},
-	"colombia":     {"کلمبیا", "🇨🇴", "co"},
-	"southafrica":  {"آفریقای جنوبی", "🇿🇦", "za"},
-	"egypt":        {"مصر", "🇪🇬", "eg"},
-	"pakistan":     {"پاکستان", "🇵🇰", "pk"},
-	"bangladesh":   {"بنگلادش", "🇧🇩", "bd"},
-	"mexico":       {"مکزیک", "🇲🇽", "mx"},
-	"italy":        {"ایتالیا", "🇮🇹", "it"},
-	"portugal":     {"پرتغال", "🇵🇹", "pt"},
-	"czech":        {"جمهوری چک", "🇨🇿", "cz"},
-	"austria":      {"اتریش", "🇦🇹", "at"},
-	"belgium":      {"بلژیک", "🇧🇪", "be"},
-	"denmark":      {"دانمارک", "🇩🇰", "dk"},
-	"finland":      {"فنلاند", "🇫🇮", "fi"},
-	"norway":       {"نروژ", "🇳🇴", "no"},
-	"greece":       {"یونان", "🇬🇷", "gr"},
-	"switzerland":  {"سوئیس", "🇨🇭", "ch"},
-	"ireland":      {"ایرلند", "🇮🇪", "ie"},
-	"newzealand":   {"نیوزیلند", "🇳🇿", "nz"},
-	"japan":        {"ژاپن", "🇯🇵", "jp"},
-	"korea":        {"کره جنوبی", "🇰🇷", "kr"},
-	"china":        {"چین", "🇨🇳", "cn"},
-	"hongkong":     {"هنگ‌کنگ", "🇭🇰", "hk"},
-	"taiwan":       {"تایوان", "🇹🇼", "tw"},
-	"israel":       {"اسرائیل", "🇮🇱", "il"},
-	"saudiarabia":  {"عربستان سعودی", "🇸🇦", "sa"},
-	"qatar":        {"قطر", "🇶🇦", "qa"},
-	"kuwait":       {"کویت", "🇰🇼", "kw"},
-	"oman":         {"عمان", "🇴🇲", "om"},
-	"morocco":      {"مراکش", "🇲🇦", "ma"},
-	"algeria":      {"الجزایر", "🇩🇿", "dz"},
-	"tunisia":      {"تونس", "🇹🇳", "tn"},
-	"nigeria":      {"نیجریه", "🇳🇬", "ng"},
-	"kenya":        {"کنیا", "🇰🇪", "ke"},
-	"ghana":        {"غنا", "🇬🇭", "gh"},
-	"kazakhstan":   {"قزاقستان", "🇰🇿", "kz"},
-	"uzbekistan":   {"ازبکستان", "🇺🇿", "uz"},
-	"kyrgyzstan":   {"قرقیزستان", "🇰🇬", "kg"},
-	"tajikistan":   {"تاجیکستان", "🇹🇯", "tj"},
-	"armenia":      {"ارمنستان", "🇦🇲", "am"},
-	"azerbaijan":   {"آذربایجان", "🇦🇿", "az"},
-	"moldova":      {"مولداوی", "🇲🇩", "md"},
-	"lithuania":    {"لیتوانی", "🇱🇹", "lt"},
-	"latvia":       {"لتونی", "🇱🇻", "lv"},
-	"estonia":      {"استونی", "🇪🇪", "ee"},
-	"hungary":      {"مجارستان", "🇭🇺", "hu"},
-	"slovakia":     {"اسلواکی", "🇸🇰", "sk"},
-	"slovenia":     {"اسلوونی", "🇸🇮", "si"},
-	"croatia":      {"کرواسی", "🇭🇷", "hr"},
-	"serbia":       {"صربستان", "🇷🇸", "rs"},
-	"bulgaria":     {"بلغارستان", "🇧🇬", "bg"},
-	"cyprus":       {"قبرس", "🇨🇾", "cy"},
-	"chile":        {"شیلی", "🇨🇱", "cl"},
-	"peru":         {"پرو", "🇵🇪", "pe"},
-	"ecuador":      {"اکوادور", "🇪🇨", "ec"},
-	"venezuela":    {"ونزوئلا", "🇻🇪", "ve"},
-	"cambodia":     {"کامبوج", "🇰🇭", "kh"},
-	"myanmar":      {"میانمار", "🇲🇲", "mm"},
-	"laos":         {"لائوس", "🇱🇦", "la"},
-	"nepal":        {"نپال", "🇳🇵", "np"},
-	"srilanka":     {"سری‌لانکا", "🇱🇰", "lk"},
-	"bolivia":      {"بولیوی", "🇧🇴", "bo"},
-	"uruguay":      {"اروگوئه", "🇺🇾", "uy"},
-	"paraguay":     {"پاراگوئه", "🇵🇾", "py"},
-	"panama":       {"پاناما", "🇵🇦", "pa"},
-	"costarica":    {"کاستاریکا", "🇨🇷", "cr"},
-	"guatemala":    {"گواتمالا", "🇬🇹", "gt"},
-	"honduras":     {"هندوراس", "🇭🇳", "hn"},
-	"nicaragua":    {"نیکاراگوئه", "🇳🇮", "ni"},
-	"elsalvador":   {"السالوادور", "🇸🇻", "sv"},
-	"dominican":    {"دومینیکن", "🇩🇴", "do"},
-	"jamaica":      {"جامائیکا", "🇯🇲", "jm"},
-	"trinidad":     {"ترینیداد و توباگو", "🇹🇹", "tt"},
-	"luxembourg":   {"لوکزامبورگ", "🇱🇺", "lu"},
-	"iceland":      {"ایسلند", "🇮🇸", "is"},
-	"malta":        {"مالت", "🇲🇹", "mt"},
-	"albania":      {"آلبانی", "🇦🇱", "al"},
-	"bosnia":       {"بوسنی و هرزگوین", "🇧🇦", "ba"},
-	"macedonia":    {"مقدونیه شمالی", "🇲🇰", "mk"},
-	"montenegro":   {"مونته‌نگرو", "🇲🇪", "me"},
-	"kosovo":       {"کوزوو", "🇽🇰", "xk"},
-	"belarus":      {"بلاروس", "🇧🇾", "by"},
-	"jordan":       {"اردن", "🇯🇴", "jo"},
-	"lebanon":      {"لبنان", "🇱🇧", "lb"},
-	"iraq":         {"عراق", "🇮🇶", "iq"},
-	"yemen":        {"یمن", "🇾🇪", "ye"},
-	"bahrain":      {"بحرین", "🇧🇭", "bh"},
-	"palestine":    {"فلسطین", "🇵🇸", "ps"},
-	"afghanistan":  {"افغانستان", "🇦🇫", "af"},
-	"mongolia":     {"مغولستان", "🇲🇳", "mn"},
-	"fiji":         {"فیجی", "🇫🇯", "fj"},
-	"senegal":      {"سنگال", "🇸🇳", "sn"},
-	"ivorycoast":   {"ساحل عاج", "🇨🇮", "ci"},
-	"cameroon":     {"کامرون", "🇨🇲", "cm"},
-	"uganda":       {"اوگاندا", "🇺🇬", "ug"},
-	"tanzania":     {"تانزانیا", "🇹🇿", "tz"},
-	"zambia":       {"زامبیا", "🇿🇲", "zm"},
-	"zimbabwe":     {"زیمبابوه", "🇿🇼", "zw"},
-	"ethiopia":     {"اتیوپی", "🇪🇹", "et"},
+	"england":     {"انگلستان", "🇬🇧", "gb"},
+	"usa":         {"ایالات متحده", "🇺🇸", "us"},
+	"germany":     {"آلمان", "🇩🇪", "de"},
+	"netherlands": {"هلند", "🇳🇱", "nl"},
+	"france":      {"فرانسه", "🇫🇷", "fr"},
+	"sweden":      {"سوئد", "🇸🇪", "se"},
+	"canada":      {"کانادا", "🇨🇦", "ca"},
+	"spain":       {"اسپانیا", "🇪🇸", "es"},
+	"indonesia":   {"اندونزی", "🇮🇩", "id"},
+	"malaysia":    {"مالزی", "🇲🇾", "my"},
+	"thailand":    {"تایلند", "🇹🇭", "th"},
+	"brazil":      {"برزیل", "🇧🇷", "br"},
+	"india":       {"هند", "🇮🇳", "in"},
+	"turkey":      {"ترکیه", "🇹🇷", "tr"},
+	"uae":         {"امارات", "🇦🇪", "ae"},
+	"poland":      {"لهستان", "🇵🇱", "pl"},
+	"georgia":     {"گرجستان", "🇬🇪", "ge"},
+	"romania":     {"رومانی", "🇷🇴", "ro"},
+	"russia":      {"روسیه", "🇷🇺", "ru"},
+	"ukraine":     {"اوکراین", "🇺🇦", "ua"},
+	"philippines": {"فیلیپین", "🇵🇭", "ph"},
+	"vietnam":     {"ویتنام", "🇻🇳", "vn"},
+	"singapore":   {"سنگاپور", "🇸🇬", "sg"},
+	"australia":   {"استرالیا", "🇦🇺", "au"},
+	"argentina":   {"آرژانتین", "🇦🇷", "ar"},
+	"colombia":    {"کلمبیا", "🇨🇴", "co"},
+	"southafrica": {"آفریقای جنوبی", "🇿🇦", "za"},
+	"egypt":       {"مصر", "🇪🇬", "eg"},
+	"pakistan":    {"پاکستان", "🇵🇰", "pk"},
+	"bangladesh":  {"بنگلادش", "🇧🇩", "bd"},
+	"mexico":      {"مکزیک", "🇲🇽", "mx"},
+	"italy":       {"ایتالیا", "🇮🇹", "it"},
+	"portugal":    {"پرتغال", "🇵🇹", "pt"},
+	"czech":       {"جمهوری چک", "🇨🇿", "cz"},
+	"austria":     {"اتریش", "🇦🇹", "at"},
+	"belgium":     {"بلژیک", "🇧🇪", "be"},
+	"denmark":     {"دانمارک", "🇩🇰", "dk"},
+	"finland":     {"فنلاند", "🇫🇮", "fi"},
+	"norway":      {"نروژ", "🇳🇴", "no"},
+	"greece":      {"یونان", "🇬🇷", "gr"},
+	"switzerland": {"سوئیس", "🇨🇭", "ch"},
+	"ireland":     {"ایرلند", "🇮🇪", "ie"},
+	"newzealand":  {"نیوزیلند", "🇳🇿", "nz"},
+	"japan":       {"ژاپن", "🇯🇵", "jp"},
+	"korea":       {"کره جنوبی", "🇰🇷", "kr"},
+	"china":       {"چین", "🇨🇳", "cn"},
+	"hongkong":    {"هنگ‌کنگ", "🇭🇰", "hk"},
+	"taiwan":      {"تایوان", "🇹🇼", "tw"},
+	"israel":      {"اسرائیل", "🇮🇱", "il"},
+	"saudiarabia": {"عربستان سعودی", "🇸🇦", "sa"},
+	"qatar":       {"قطر", "🇶🇦", "qa"},
+	"kuwait":      {"کویت", "🇰🇼", "kw"},
+	"oman":        {"عمان", "🇴🇲", "om"},
+	"morocco":     {"مراکش", "🇲🇦", "ma"},
+	"algeria":     {"الجزایر", "🇩🇿", "dz"},
+	"tunisia":     {"تونس", "🇹🇳", "tn"},
+	"nigeria":     {"نیجریه", "🇳🇬", "ng"},
+	"kenya":       {"کنیا", "🇰🇪", "ke"},
+	"ghana":       {"غنا", "🇬🇭", "gh"},
+	"kazakhstan":  {"قزاقستان", "🇰🇿", "kz"},
+	"uzbekistan":  {"ازبکستان", "🇺🇿", "uz"},
+	"kyrgyzstan":  {"قرقیزستان", "🇰🇬", "kg"},
+	"tajikistan":  {"تاجیکستان", "🇹🇯", "tj"},
+	"armenia":     {"ارمنستان", "🇦🇲", "am"},
+	"azerbaijan":  {"آذربایجان", "🇦🇿", "az"},
+	"moldova":     {"مولداوی", "🇲🇩", "md"},
+	"lithuania":   {"لیتوانی", "🇱🇹", "lt"},
+	"latvia":      {"لتونی", "🇱🇻", "lv"},
+	"estonia":     {"استونی", "🇪🇪", "ee"},
+	"hungary":     {"مجارستان", "🇭🇺", "hu"},
+	"slovakia":    {"اسلواکی", "🇸🇰", "sk"},
+	"slovenia":    {"اسلوونی", "🇸🇮", "si"},
+	"croatia":     {"کرواسی", "🇭🇷", "hr"},
+	"serbia":      {"صربستان", "🇷🇸", "rs"},
+	"bulgaria":    {"بلغارستان", "🇧🇬", "bg"},
+	"cyprus":      {"قبرس", "🇨🇾", "cy"},
+	"chile":       {"شیلی", "🇨🇱", "cl"},
+	"peru":        {"پرو", "🇵🇪", "pe"},
+	"ecuador":     {"اکوادور", "🇪🇨", "ec"},
+	"venezuela":   {"ونزوئلا", "🇻🇪", "ve"},
+	"cambodia":    {"کامبوج", "🇰🇭", "kh"},
+	"myanmar":     {"میانمار", "🇲🇲", "mm"},
+	"laos":        {"لائوس", "🇱🇦", "la"},
+	"nepal":       {"نپال", "🇳🇵", "np"},
+	"srilanka":    {"سری‌لانکا", "🇱🇰", "lk"},
+	"bolivia":     {"بولیوی", "🇧🇴", "bo"},
+	"uruguay":     {"اروگوئه", "🇺🇾", "uy"},
+	"paraguay":    {"پاراگوئه", "🇵🇾", "py"},
+	"panama":      {"پاناما", "🇵🇦", "pa"},
+	"costarica":   {"کاستاریکا", "🇨🇷", "cr"},
+	"guatemala":   {"گواتمالا", "🇬🇹", "gt"},
+	"honduras":    {"هندوراس", "🇭🇳", "hn"},
+	"nicaragua":   {"نیکاراگوئه", "🇳🇮", "ni"},
+	"elsalvador":  {"السالوادور", "🇸🇻", "sv"},
+	"dominican":   {"دومینیکن", "🇩🇴", "do"},
+	"jamaica":     {"جامائیکا", "🇯🇲", "jm"},
+	"trinidad":    {"ترینیداد و توباگو", "🇹🇹", "tt"},
+	"luxembourg":  {"لوکزامبورگ", "🇱🇺", "lu"},
+	"iceland":     {"ایسلند", "🇮🇸", "is"},
+	"malta":       {"مالت", "🇲🇹", "mt"},
+	"albania":     {"آلبانی", "🇦🇱", "al"},
+	"bosnia":      {"بوسنی و هرزگوین", "🇧🇦", "ba"},
+	"macedonia":   {"مقدونیه شمالی", "🇲🇰", "mk"},
+	"montenegro":  {"مونته‌نگرو", "🇲🇪", "me"},
+	"kosovo":      {"کوزوو", "🇽🇰", "xk"},
+	"belarus":     {"بلاروس", "🇧🇾", "by"},
+	"jordan":      {"اردن", "🇯🇴", "jo"},
+	"lebanon":     {"لبنان", "🇱🇧", "lb"},
+	"iraq":        {"عراق", "🇮🇶", "iq"},
+	"yemen":       {"یمن", "🇾🇪", "ye"},
+	"bahrain":     {"بحرین", "🇧🇭", "bh"},
+	"palestine":   {"فلسطین", "🇵🇸", "ps"},
+	"afghanistan": {"افغانستان", "🇦🇫", "af"},
+	"mongolia":    {"مغولستان", "🇲🇳", "mn"},
+	"fiji":        {"فیجی", "🇫🇯", "fj"},
+	"senegal":     {"سنگال", "🇸🇳", "sn"},
+	"ivorycoast":  {"ساحل عاج", "🇨🇮", "ci"},
+	"cameroon":    {"کامرون", "🇨🇲", "cm"},
+	"uganda":      {"اوگاندا", "🇺🇬", "ug"},
+	"tanzania":    {"تانزانیا", "🇹🇿", "tz"},
+	"zambia":      {"زامبیا", "🇿🇲", "zm"},
+	"zimbabwe":    {"زیمبابوه", "🇿🇼", "zw"},
+	"ethiopia":    {"اتیوپی", "🇪🇹", "et"},
 }
 
 // ListServices returns all active services dynamically fetched from 5SIM
@@ -356,7 +357,7 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 // ListCountriesForService returns all countries with operators for the selected service
 func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.VirtualNumberCountryItem, error) {
 	service = strings.ToLower(strings.TrimSpace(service))
-	if service == "" {
+	if !isSafeUpstreamSlug(service) {
 		return nil, errors.New("سرویس انتخابی نامعتبر است")
 	}
 
@@ -530,28 +531,31 @@ func (l *VirtualNumberLogic) GetCatalog() ([]types.VirtualNumberCatalogItem, err
 	return catalog, nil
 }
 
+func isSafeUpstreamSlug(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*types.VirtualNumberOrderResponse, error) {
 	enabled, apiKey, margin, usdRate, _, defaultOp := l.getSettings()
 	if !enabled {
 		return nil, errors.New("فروش شماره مجازی موقتاً توسط مدیریت غیرفعال شده است")
 	}
 
-	// 1. Resolve and verify customer wallet identity
-	var customer model.Customer
-	foundCust := false
-	if req.AuthCustomerID != nil {
-		if err := l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&customer).Error; err == nil {
-			foundCust = true
-		}
-	} else if req.CustomerPhone != "" {
-		if err := l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("phone = ? AND is_active = ?", req.CustomerPhone, true).First(&customer).Error; err == nil {
-			foundCust = true
-		}
+	// 1. Resolve authenticated customer identity (never trust body phone).
+	if req.AuthCustomerID == nil {
+		return nil, xerr.NewErrCodeMsg(xerr.Unauthorized, "لطفاً ابتدا وارد حساب کاربری خود شوید")
 	}
-
-	if !foundCust {
+	var customer model.Customer
+	if err := l.svcCtx.DB.WithContext(l.ctx).
+		Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&customer).Error; err != nil {
 		return nil, errors.New("حساب کاربری یافت نشد. لطفاً ابتدا وارد حساب کاربری خود شوید")
 	}
 
@@ -559,10 +563,13 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	service := strings.ToLower(strings.TrimSpace(req.Service))
 	operator := strings.ToLower(strings.TrimSpace(req.Operator))
 	if operator == "" {
-		operator = defaultOp
+		operator = strings.ToLower(strings.TrimSpace(defaultOp))
+	}
+	if !isSafeUpstreamSlug(country) || !isSafeUpstreamSlug(service) || !isSafeUpstreamSlug(operator) {
+		return nil, errors.New("پارامترهای انتخاب شماره مجازی نامعتبر است")
 	}
 
-	// Call 5SIM user API to buy activation
+	// Call 5SIM user API to buy activation (external call outside DB tx).
 	ord5Sim, err := l.client.BuyActivation(apiKey, country, operator, service)
 	if err != nil {
 		return nil, fmt.Errorf("خطا در خرید شماره از سرویس: %w", err)
@@ -580,14 +587,8 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		priceToman = 5000
 	}
 
-	// 2. Check and deduct customer wallet balance atomically
-	if customer.BalanceToman < priceToman {
-		_ = l.client.CancelOrder(apiKey, ord5Sim.ID)
-		return nil, fmt.Errorf("موجودی کیف پول شما (%d تومان) برای خرید این شماره مجازی (%d تومان) کافی نیست", customer.BalanceToman, priceToman)
-	}
-
 	orderID := uuid.New()
-	orderNo := fmt.Sprintf("VNUM-%d", time.Now().UnixNano()%900000+100000)
+	orderNo := fmt.Sprintf("VNUM-%s", orderID.String())
 
 	cMeta, hasC := CountryMeta[country]
 	if !hasC {
@@ -623,25 +624,37 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		PriceToman:      priceToman,
 		Status:          model.VNumStatusPending,
 		CustomerPhone:   customer.Phone,
+		CustomerID:      &customer.ID,
 		ExpiresAt:       expiresAt,
 		CreatedAt:       time.Now(),
 		UpdatedAt:       time.Now(),
 	}
 
+	// 2. Atomically check and debit the authenticated customer's wallet.
 	txErr := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
-		customer.BalanceToman -= priceToman
-		if err := tx.Save(&customer).Error; err != nil {
+		var locked model.Customer
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&locked).Error; err != nil {
+			return errors.New("حساب کاربری یافت نشد")
+		}
+		if locked.BalanceToman < priceToman {
+			return xerr.NewErrMsg(fmt.Sprintf("موجودی کیف پول شما (%d تومان) برای خرید این شماره مجازی (%d تومان) کافی نیست", locked.BalanceToman, priceToman))
+		}
+		if err := tx.Model(&model.Customer{}).Where("id = ?", locked.ID).
+			UpdateColumn("balance_toman", gorm.Expr("balance_toman - ?", priceToman)).Error; err != nil {
 			return err
 		}
+		order.CustomerPhone = locked.Phone
+		customerID := locked.ID
+		order.CustomerID = &customerID
 		if err := tx.Create(&order).Error; err != nil {
 			return err
 		}
-		// Record transaction log
 		return audit.RecordTransaction(l.ctx, tx, &model.Transaction{
 			OrderID:         &order.ID,
-			CustomerID:      &customer.ID,
+			CustomerID:      &customerID,
 			OrderType:       model.TxTypeVirtualNumber,
-			CustomerPhone:   customer.Phone,
+			CustomerPhone:   locked.Phone,
 			AmountToman:     order.PriceToman,
 			AmountUSD:       order.BaseCost,
 			PaymentPlatform: model.PlatformBalance,
@@ -651,6 +664,9 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	})
 	if txErr != nil {
 		_ = l.client.CancelOrder(apiKey, ord5Sim.ID)
+		if codeErr, ok := txErr.(*xerr.CodeError); ok {
+			return nil, codeErr
+		}
 		return nil, fmt.Errorf("خطا در ثبت سفارش و کسر موجودی: %w", txErr)
 	}
 
@@ -678,25 +694,110 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	}, nil
 }
 
-func (l *VirtualNumberLogic) GetOrderDetail(orderIDStr string) (*types.VirtualNumberOrderResponse, error) {
-	_, apiKey, _, _, _, _ := l.getSettings()
+// getOwnedOrder loads a virtual-number order and enforces that it belongs to the
+// authenticated customer (by customer_id, or legacy phone match).
+func (l *VirtualNumberLogic) getOwnedOrder(orderIDStr, customerIDStr string) (*model.VirtualNumberOrder, *model.Customer, error) {
+	custUUID, err := uuid.Parse(customerIDStr)
+	if err != nil {
+		return nil, nil, xerr.NewErrCodeMsg(xerr.Unauthorized, "شناسه مشتری نامعتبر است")
+	}
+	var customer model.Customer
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ? AND is_active = ?", custUUID, true).First(&customer).Error; err != nil {
+		return nil, nil, xerr.NewErrCodeMsg(xerr.Unauthorized, "حساب کاربری یافت نشد")
+	}
 
 	var order model.VirtualNumberOrder
-	var err error
+	var queryErr error
 	if parsedUUID, parseErr := uuid.Parse(orderIDStr); parseErr == nil {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", parsedUUID).First(&order).Error
+		queryErr = l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", parsedUUID).First(&order).Error
 	} else {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("order_no = ?", orderIDStr).First(&order).Error
+		queryErr = l.svcCtx.DB.WithContext(l.ctx).Where("order_no = ?", orderIDStr).First(&order).Error
 	}
-	if err != nil {
-		return nil, errors.New("سفارش شماره مجازی یافت نشد")
+	if queryErr != nil {
+		return nil, nil, xerr.NewErrMsg("سفارش شماره مجازی یافت نشد")
 	}
 
-	// If pending and not expired, poll 5SIM for SMS
+	owns := (order.CustomerID != nil && *order.CustomerID == customer.ID) ||
+		(order.CustomerPhone != "" && order.CustomerPhone == customer.Phone)
+	if !owns {
+		return nil, nil, xerr.NewErrMsg("سفارش شماره مجازی یافت نشد")
+	}
+	return &order, &customer, nil
+}
+
+// finalizeOrderAndRefund atomically transitions a PENDING order to a terminal
+// status and refunds the wallet exactly once (idempotent via conditional update).
+func (l *VirtualNumberLogic) finalizeOrderAndRefund(order *model.VirtualNumberOrder, newStatus model.VirtualNumberStatus, description string) error {
+	now := time.Now()
+	return l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.VirtualNumberOrder{}).
+			Where("id = ? AND status = ?", order.ID, model.VNumStatusPending).
+			Updates(map[string]interface{}{"status": newStatus, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var latest model.VirtualNumberOrder
+			if err := tx.Where("id = ?", order.ID).First(&latest).Error; err == nil {
+				*order = latest
+			}
+			return nil
+		}
+		order.Status = newStatus
+
+		if order.PriceToman <= 0 {
+			return nil
+		}
+
+		var customer model.Customer
+		var findErr error
+		if order.CustomerID != nil {
+			findErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ?", *order.CustomerID).First(&customer).Error
+		} else if order.CustomerPhone != "" {
+			findErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("phone = ?", order.CustomerPhone).First(&customer).Error
+		} else {
+			return nil
+		}
+		if findErr != nil {
+			return findErr
+		}
+
+		if err := tx.Model(&model.Customer{}).Where("id = ?", customer.ID).
+			UpdateColumn("balance_toman", gorm.Expr("balance_toman + ?", order.PriceToman)).Error; err != nil {
+			return err
+		}
+
+		return audit.RecordTransaction(l.ctx, tx, &model.Transaction{
+			OrderID:         &order.ID,
+			CustomerID:      &customer.ID,
+			OrderType:       model.TxTypeRefund,
+			CustomerPhone:   customer.Phone,
+			AmountToman:     order.PriceToman,
+			AmountUSD:       order.BaseCost,
+			PaymentPlatform: model.PlatformBalance,
+			Status:          model.TxStatusRefunded,
+			Description:     description,
+		})
+	})
+}
+
+func (l *VirtualNumberLogic) GetOrderDetail(orderIDStr string, customerIDStr string) (*types.VirtualNumberOrderResponse, error) {
+	_, apiKey, _, _, _, _ := l.getSettings()
+
+	order, _, err := l.getOwnedOrder(orderIDStr, customerIDStr)
+	if err != nil {
+		return nil, err
+	}
+
+	// If pending, enforce expiry and poll 5SIM for SMS.
 	if order.Status == model.VNumStatusPending {
 		if time.Now().After(order.ExpiresAt) {
-			order.Status = model.VNumStatusTimeout
-			l.svcCtx.DB.WithContext(l.ctx).Model(&order).Update("status", model.VNumStatusTimeout)
+			if err := l.finalizeOrderAndRefund(order, model.VNumStatusTimeout,
+				fmt.Sprintf("استرداد وجه سفارش شماره مجازی #%s به علت انقضای مهلت دریافت پیامک (%s)", order.OrderNo, order.ServiceNameFA)); err != nil {
+				return nil, xerr.NewErrCode(xerr.DatabaseError)
+			}
 		} else {
 			pID := order.ProviderOrderID
 			if pID == 0 {
@@ -708,14 +809,21 @@ func (l *VirtualNumberLogic) GetOrderDetail(orderIDStr string) (*types.VirtualNu
 					order.Status = model.VNumStatusReceived
 					order.SMSCode = chk.SMS[0].Code
 					order.SMSText = chk.SMS[0].Text
-					l.svcCtx.DB.WithContext(l.ctx).Model(&order).Updates(map[string]interface{}{
-						"status":   model.VNumStatusReceived,
-						"sms_code": order.SMSCode,
-						"sms_text": order.SMSText,
-					})
+					if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.VirtualNumberOrder{}).
+						Where("id = ? AND status = ?", order.ID, model.VNumStatusPending).
+						Updates(map[string]interface{}{
+							"status":   model.VNumStatusReceived,
+							"sms_code": order.SMSCode,
+							"sms_text": order.SMSText,
+						}).Error; err != nil {
+						return nil, xerr.NewErrCode(xerr.DatabaseError)
+					}
 				} else if chk.Status == "CANCELED" || chk.Status == "TIMEOUT" {
-					order.Status = model.VirtualNumberStatus(chk.Status)
-					l.svcCtx.DB.WithContext(l.ctx).Model(&order).Update("status", order.Status)
+					newStatus := VirtualNumberStatusFromProvider(chk.Status)
+					desc := fmt.Sprintf("استرداد وجه سفارش شماره مجازی #%s (%s)", order.OrderNo, order.ServiceNameFA)
+					if err := l.finalizeOrderAndRefund(order, newStatus, desc); err != nil {
+						return nil, xerr.NewErrCode(xerr.DatabaseError)
+					}
 				}
 			}
 		}
@@ -745,20 +853,28 @@ func (l *VirtualNumberLogic) GetOrderDetail(orderIDStr string) (*types.VirtualNu
 	}, nil
 }
 
-func (l *VirtualNumberLogic) CancelOrder(orderIDStr string) error {
+func VirtualNumberStatusFromProvider(status string) model.VirtualNumberStatus {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "CANCELED":
+		return model.VNumStatusCanceled
+	case "TIMEOUT":
+		return model.VNumStatusTimeout
+	case "RECEIVED":
+		return model.VNumStatusReceived
+	case "FINISHED":
+		return model.VNumStatusFinished
+	default:
+		return model.VNumStatusTimeout
+	}
+}
+
+func (l *VirtualNumberLogic) CancelOrder(orderIDStr string, customerIDStr string) error {
 	_, apiKey, _, _, _, _ := l.getSettings()
 
-	var order model.VirtualNumberOrder
-	var err error
-	if parsedUUID, parseErr := uuid.Parse(orderIDStr); parseErr == nil {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", parsedUUID).First(&order).Error
-	} else {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("order_no = ?", orderIDStr).First(&order).Error
-	}
+	order, _, err := l.getOwnedOrder(orderIDStr, customerIDStr)
 	if err != nil {
-		return errors.New("سفارش یافت نشد")
+		return err
 	}
-
 	if order.Status != model.VNumStatusPending {
 		return errors.New("فقط سفارش‌های در انتظار دریافت پیامک قابل لغو و استرداد هستند")
 	}
@@ -767,59 +883,50 @@ func (l *VirtualNumberLogic) CancelOrder(orderIDStr string) error {
 	if pID == 0 {
 		pID = order.FiveSimOrderID
 	}
-	_ = l.client.CancelOrder(apiKey, pID)
+	if err := l.client.CancelOrder(apiKey, pID); err != nil {
+		return fmt.Errorf("خطا در لغو شماره در سرویس بالادستی: %w", err)
+	}
 
-	return l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
-		order.Status = model.VNumStatusCanceled
-		if err := tx.Model(&order).Update("status", model.VNumStatusCanceled).Error; err != nil {
-			return err
-		}
-
-		// Refund wallet balance to customer
-		if order.PriceToman > 0 && order.CustomerPhone != "" {
-			var cust model.Customer
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("phone = ?", order.CustomerPhone).First(&cust).Error; err == nil {
-				cust.BalanceToman += order.PriceToman
-				if err := tx.Save(&cust).Error; err != nil {
-					return err
-				}
-			}
-		}
-
-		_ = audit.RecordTransaction(l.ctx, tx, &model.Transaction{
-			OrderID:         &order.ID,
-			OrderType:       model.TxTypeRefund,
-			CustomerPhone:   order.CustomerPhone,
-			AmountToman:     order.PriceToman,
-			AmountUSD:       order.BaseCost,
-			PaymentPlatform: model.PlatformBalance,
-			Status:          model.TxStatusRefunded,
-			Description:     fmt.Sprintf("استرداد وجه سفارش شماره مجازی #%s (%s)", order.OrderNo, order.ServiceNameFA),
-		})
-		return nil
-	})
+	desc := fmt.Sprintf("استرداد وجه سفارش شماره مجازی #%s (%s)", order.OrderNo, order.ServiceNameFA)
+	if err := l.finalizeOrderAndRefund(order, model.VNumStatusCanceled, desc); err != nil {
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
+	return nil
 }
 
-func (l *VirtualNumberLogic) FinishOrder(orderIDStr string) error {
+func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string) error {
 	_, apiKey, _, _, _, _ := l.getSettings()
 
-	var order model.VirtualNumberOrder
-	var err error
-	if parsedUUID, parseErr := uuid.Parse(orderIDStr); parseErr == nil {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", parsedUUID).First(&order).Error
-	} else {
-		err = l.svcCtx.DB.WithContext(l.ctx).Where("order_no = ?", orderIDStr).First(&order).Error
-	}
+	order, _, err := l.getOwnedOrder(orderIDStr, customerIDStr)
 	if err != nil {
-		return errors.New("سفارش یافت نشد")
+		return err
+	}
+	switch order.Status {
+	case model.VNumStatusCanceled, model.VNumStatusTimeout:
+		return errors.New("سفارش لغو یا منقضی شده است و قابل نهایی‌سازی نیست")
+	case model.VNumStatusFinished:
+		return nil
+	case model.VNumStatusPending, model.VNumStatusReceived:
+	default:
+		return errors.New("وضعیت سفارش اجازه نهایی‌سازی نمی‌دهد")
 	}
 
 	pID := order.ProviderOrderID
 	if pID == 0 {
 		pID = order.FiveSimOrderID
 	}
-	_ = l.client.FinishOrder(apiKey, pID)
-	order.Status = model.VNumStatusFinished
-	return l.svcCtx.DB.WithContext(l.ctx).Model(&order).Update("status", model.VNumStatusFinished).Error
+	if err := l.client.FinishOrder(apiKey, pID); err != nil {
+		return fmt.Errorf("خطا در نهایی‌سازی سفارش در سرویس بالادستی: %w", err)
+	}
+
+	res := l.svcCtx.DB.WithContext(l.ctx).Model(&model.VirtualNumberOrder{}).
+		Where("id = ? AND status IN ?", order.ID, []model.VirtualNumberStatus{model.VNumStatusPending, model.VNumStatusReceived}).
+		Updates(map[string]interface{}{"status": model.VNumStatusFinished, "updated_at": time.Now()})
+	if res.Error != nil {
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if res.RowsAffected == 0 {
+		return errors.New("وضعیت سفارش اجازه نهایی‌سازی نمی‌دهد")
+	}
+	return nil
 }

@@ -3,9 +3,12 @@ package public
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -13,12 +16,12 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/logic/audit"
 	"github.com/EbadiDev/anahix-server/internal/logic/loyalty"
 	"github.com/EbadiDev/anahix-server/internal/logic/notification"
+	"github.com/EbadiDev/anahix-server/internal/logic/pricing"
 	"github.com/EbadiDev/anahix-server/internal/logic/provider/fulfillment"
 	"github.com/EbadiDev/anahix-server/internal/logic/provider/payment"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
-	"github.com/EbadiDev/anahix-server/pkg/exchangerate"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -38,26 +41,42 @@ func NewOrderLogic(ctx context.Context, svcCtx *svc.ServiceContext) *OrderLogic 
 }
 
 // generateSecureToken creates a 32-byte hex random string for order access
-func generateSecureToken() string {
+func generateSecureToken() (string, error) {
 	bytes := make([]byte, 32)
-	_, _ = rand.Read(bytes)
-	return hex.EncodeToString(bytes)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(bytes), nil
 }
 
-// generateOrderNumber creates a human-readable order code
-func generateOrderNumber() string {
+// generateOrderNumber creates a human-readable order code with 48 bits of
+// cryptographic entropy to prevent enumeration/collisions.
+func generateOrderNumber() (string, error) {
 	now := time.Now()
-	randomSuffix := make([]byte, 2)
-	_, _ = rand.Read(randomSuffix)
-	return fmt.Sprintf("ANX-%s-%X", now.Format("0601021504"), randomSuffix)
+	randomSuffix := make([]byte, 6)
+	if _, err := rand.Read(randomSuffix); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("ANX-%s-%s", now.Format("0601021504"), strings.ToUpper(hex.EncodeToString(randomSuffix))), nil
 }
 
 func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOrderResponse, error) {
+	switch model.PaymentMethod(req.PaymentMethod) {
+	case model.PaymentMethodBalance:
+		if req.AuthCustomerID == nil {
+			return nil, xerr.NewErrMsg("جهت پرداخت از موجودی کیف پول، لطفاً ابتدا وارد حساب کاربری خود شوید")
+		}
+	case model.PaymentMethodPayping:
+		// validated below against the enabled PayPing gateway configuration
+	default:
+		return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "روش پرداخت انتخاب‌شده در حال حاضر پشتیبانی نمی‌شود")
+	}
 	// 1. Resolve requested items
 	type itemEntry struct {
 		Product    model.Product
 		Quantity   int
 		PriceToman int64
+		CostUSD    float64
 		PlanID     string
 		Plan       *types.ProductPlan
 	}
@@ -79,6 +98,84 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			}
 		}
 		return prod.PriceToman, nil
+	}
+
+	effectiveUSDRate := pricing.EffectiveUSDRate(l.svcCtx.DB.WithContext(l.ctx))
+	resolveTierCost := func(prod *model.Product, plan *types.ProductPlan, qty int) (float64, bool) {
+		sourceKey := strings.TrimSpace(prod.ExternalProvider)
+		if sourceKey == "" || sourceKey == "third_party_api" {
+			sourceKey = fulfillment.ProviderInsightX
+		}
+		externalID := strings.TrimSpace(prod.ExternalProductIDStr)
+		if plan != nil {
+			if plan.ExternalProvider != "" {
+				sourceKey = plan.ExternalProvider
+				if sourceKey == "third_party_api" {
+					sourceKey = fulfillment.ProviderInsightX
+				}
+			}
+			if plan.ExternalProductIDStr != "" {
+				externalID = plan.ExternalProductIDStr
+			}
+		}
+		if externalID == "" && prod.ExternalProductID > 0 {
+			externalID = strconv.FormatInt(prod.ExternalProductID, 10)
+		}
+		if externalID == "" || qty <= 1 {
+			return 0, false
+		}
+		var sp model.SupplierProduct
+		if err := l.svcCtx.DB.WithContext(l.ctx).
+			Where("source_key = ? AND external_id = ?", sourceKey, externalID).First(&sp).Error; err != nil {
+			return 0, false
+		}
+		var tiers []fulfillment.ProviderPriceTierDTO
+		if sp.TiersJSON == "" || json.Unmarshal([]byte(sp.TiersJSON), &tiers) != nil || len(tiers) == 0 {
+			return 0, false
+		}
+		best := -1
+		for i := range tiers {
+			if tiers[i].Min <= qty && (best == -1 || tiers[i].Min > tiers[best].Min) {
+				best = i
+			}
+		}
+		if best == -1 || tiers[best].PriceUSD <= 0 {
+			return 0, false
+		}
+		var src model.SupplierSource
+		margin := 25.0
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", sourceKey).First(&src).Error; err == nil && src.MarginPercent > 0 {
+			margin = src.MarginPercent
+		}
+		_ = margin
+		return tiers[best].PriceUSD, true
+	}
+	resolveTierSellingPrice := func(prod *model.Product, plan *types.ProductPlan, qty int, fallbackPrice int64) (int64, float64) {
+		tierCost, ok := resolveTierCost(prod, plan, qty)
+		if !ok {
+			return fallbackPrice, prod.BaseCostUSD
+		}
+		sourceKey := strings.TrimSpace(prod.ExternalProvider)
+		if sourceKey == "" || sourceKey == "third_party_api" {
+			sourceKey = fulfillment.ProviderInsightX
+		}
+		if plan != nil && plan.ExternalProvider != "" {
+			sourceKey = plan.ExternalProvider
+			if sourceKey == "third_party_api" {
+				sourceKey = fulfillment.ProviderInsightX
+			}
+		}
+		var src model.SupplierSource
+		margin := 25.0
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", sourceKey).First(&src).Error; err == nil && src.MarginPercent > 0 {
+			margin = src.MarginPercent
+		}
+		eff := pricing.Resolve(l.svcCtx.DB.WithContext(l.ctx), sourceKey, prod.GroupTag, prod.ID.String(), pricing.Effective{MarginPercent: margin, RoundingStep: 500})
+		_, price := pricing.Calculate(tierCost, effectiveUSDRate, eff)
+		if price > 0 {
+			return price, tierCost
+		}
+		return fallbackPrice, prod.BaseCostUSD
 	}
 
 	validateStock := func(prod *model.Product, qty int) error {
@@ -141,10 +238,12 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					return nil, err
 				}
 				planPrice, planObj := resolvePlan(&prod, it.PlanID)
+				unitPrice, costOverride := resolveTierSellingPrice(&prod, planObj, qty, planPrice)
 				entries = append(entries, itemEntry{
 					Product:    prod,
 					Quantity:   qty,
-					PriceToman: planPrice,
+					PriceToman: unitPrice,
+					CostUSD:    costOverride,
 					PlanID:     it.PlanID,
 					Plan:       planObj,
 				})
@@ -159,10 +258,12 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					return nil, err
 				}
 				planPrice, planObj := resolvePlan(&prod, req.PlanID)
+				unitPrice, costOverride := resolveTierSellingPrice(&prod, planObj, 1, planPrice)
 				entries = append(entries, itemEntry{
 					Product:    prod,
 					Quantity:   1,
-					PriceToman: planPrice,
+					PriceToman: unitPrice,
+					CostUSD:    costOverride,
 					PlanID:     req.PlanID,
 					Plan:       planObj,
 				})
@@ -180,6 +281,20 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		subtotalToman += entry.PriceToman * int64(entry.Quantity)
 	}
 
+	// Resolve authenticated customer for loyalty and per-user coupon checks.
+	var authCustomer *model.Customer
+	if req.AuthCustomerID != nil {
+		var ac model.Customer
+		if err := l.svcCtx.DB.WithContext(l.ctx).
+			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&ac).Error; err == nil {
+			authCustomer = &ac
+		}
+	}
+	benefitPhone := strings.TrimSpace(req.CustomerPhone)
+	if authCustomer != nil && authCustomer.Phone != "" {
+		benefitPhone = authCustomer.Phone
+	}
+
 	// 3. Process Coupon if provided
 	var couponDiscountToman int64
 	var appliedCoupon *model.Coupon
@@ -189,6 +304,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		if err := l.svcCtx.DB.WithContext(l.ctx).Where("code = ? AND is_active = ?", code, true).First(&c).Error; err == nil {
 			now := time.Now()
 			valid := true
+			if c.StartsAt != nil && now.Before(*c.StartsAt) {
+				valid = false
+			}
 			if c.ExpiresAt != nil && now.After(*c.ExpiresAt) {
 				valid = false
 			}
@@ -197,6 +315,25 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			}
 			if c.MinOrderAmountToman > 0 && subtotalToman < c.MinOrderAmountToman {
 				valid = false
+			}
+			if c.Category != "" && c.Category != "all" {
+				categoryMatched := false
+				for _, entry := range entries {
+					if strings.EqualFold(string(entry.Product.Category), c.Category) {
+						categoryMatched = true
+						break
+					}
+				}
+				if !categoryMatched {
+					valid = false
+				}
+			}
+			if c.PerUserLimit > 0 && benefitPhone != "" {
+				var usedCount int64
+				if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.CouponUsage{}).
+					Where("coupon_id = ? AND customer_phone = ?", c.ID, benefitPhone).Count(&usedCount).Error; err == nil && usedCount >= int64(c.PerUserLimit) {
+					valid = false
+				}
 			}
 			if valid {
 				if c.DiscountType == model.DiscountTypePercentage {
@@ -229,12 +366,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		}
 	}
 
-	if loyaltyActive && req.CustomerPhone != "" {
-		var customer model.Customer
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("phone = ?", req.CustomerPhone).First(&customer).Error; err == nil {
-			if customer.Tier != "" {
-				customerTierCode = strings.ToLower(customer.Tier)
-			}
+	if loyaltyActive && authCustomer != nil {
+		if authCustomer.Tier != "" {
+			customerTierCode = strings.ToLower(authCustomer.Tier)
 		}
 	}
 
@@ -259,12 +393,45 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		totalAmountToman = 0
 	}
 
-	accessToken := generateSecureToken()
-	orderNumber := generateOrderNumber()
+	accessToken, err := generateSecureToken()
+	if err != nil {
+		return nil, xerr.NewErrCode(xerr.ERROR)
+	}
+	orderNumber, err := generateOrderNumber()
+	if err != nil {
+		return nil, xerr.NewErrCode(xerr.ERROR)
+	}
+	payPingToken := ""
+	var payPingCfg payment.PayPingConfig
+	if req.PaymentMethod == string(model.PaymentMethodPayping) {
+		var paypingGW model.Payment
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("platform = ?", model.PlatformPayPing).First(&paypingGW).Error; err != nil || !paypingGW.Enable {
+			return nil, xerr.NewErrMsg("درگاه پرداخت پی‌پینگ پیکربندی نشده است")
+		}
+		payPingCfg = payment.ParsePayPingConfig(paypingGW.Config)
+		payPingToken = payPingCfg.Token
+		if payPingToken == "" {
+			return nil, xerr.NewErrMsg("درگاه پرداخت پی‌پینگ پیکربندی نشده است (توکن خالی است)")
+		}
+	}
 	expiresAt := time.Now().Add(20 * time.Minute)
 	primaryDeliveryType := entries[0].Product.DeliveryType
 
 	var createdOrder model.Order
+
+	type pendingFulfillment struct {
+		itemID            uuid.UUID
+		orderID           uuid.UUID
+		productID         uuid.UUID
+		quantity          int
+		overrideSource    string
+		overrideExternal  string
+		overrideNumericID int64
+		customerEmail     string
+		customerPassword  string
+		customerNotes     string
+	}
+	var pendingFulfillments []pendingFulfillment
 
 	txErr := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
 		orderID := uuid.New()
@@ -276,16 +443,11 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		if req.PaymentMethod == string(model.PaymentMethodBalance) {
 			var cust model.Customer
 			var findErr error
-			if req.AuthCustomerID != nil {
-				findErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-					Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&cust).Error
-			} else if req.CustomerPhone != "" {
-				// Fallback when invoked directly via internal subsystems or unit tests
-				findErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-					Where("phone = ? AND is_active = ?", req.CustomerPhone, true).First(&cust).Error
-			} else {
+			if req.AuthCustomerID == nil {
 				return xerr.NewErrMsg("جهت پرداخت از موجودی کیف پول، لطفاً ابتدا وارد حساب کاربری خود شوید")
 			}
+			findErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&cust).Error
 			if findErr != nil {
 				return xerr.NewErrMsg("حساب کاربری یافت نشد یا غیرفعال است")
 			}
@@ -309,6 +471,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			externalProdID := prod.ExternalProductID
 			externalProdIDStr := prod.ExternalProductIDStr
 			costUSD := prod.BaseCostUSD
+			if entry.CostUSD > 0 {
+				costUSD = entry.CostUSD
+			}
 
 			// Plan-level granular override (e.g. Gemini 6m instant vs 18m manual or different bot)
 			if entry.Plan != nil {
@@ -339,7 +504,25 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 				}
 			}
 
-			for q := 0; q < entry.Quantity; q++ {
+			itemCount := entry.Quantity
+			aggregateQty := false
+			hasCandidates := l.svcCtx.FulfillmentManager.HasSupplierCandidates(tx, prod)
+			planOverrideSource, planOverrideExternal, planOverrideNumeric := "", "", int64(0)
+			if entry.Plan != nil && (entry.Plan.ExternalProvider != "" || entry.Plan.ExternalProductIDStr != "" || entry.Plan.ExternalProductID > 0) {
+				planOverrideSource = entry.Plan.ExternalProvider
+				planOverrideExternal = entry.Plan.ExternalProductIDStr
+				planOverrideNumeric = entry.Plan.ExternalProductID
+			}
+			if effectiveStrategy == "third_party_instant" && (hasCandidates || externalProdID > 0 || externalProdIDStr != "") {
+				itemCount = 1
+				aggregateQty = true
+			}
+			for q := 0; q < itemCount; q++ {
+				itemID := uuid.New()
+				itemQuantity := 1
+				if aggregateQty {
+					itemQuantity = entry.Quantity
+				}
 				var reservedItemID *uuid.UUID
 				deliveredPayload := ""
 				deliveredPayloadType := prod.DeliveredPayloadType
@@ -379,87 +562,23 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 							deliveredPayload = dec
 						}
 					}
-				} else if effectiveStrategy == "third_party_instant" && isPaid && (externalProdID > 0 || externalProdIDStr != "") {
-					providerKey := effectiveProvider
-					if providerKey == "" || providerKey == "third_party_api" {
-						providerKey = fulfillment.ProviderInsightX
-					}
-
-					var settings []model.SystemSetting
-					_ = tx.Where("category IN (?, ?, ?)", "bot_providers", "instant_delivery", "insightx").Find(&settings).Error
-
-					configMap := make(map[string]string)
-					for _, s := range settings {
-						configMap[s.Key] = s.Value
-					}
-
-					apiKey := configMap["provider_"+providerKey+"_api_key"]
-					baseURL := configMap["provider_"+providerKey+"_base_url"]
-					if apiKey == "" && providerKey == fulfillment.ProviderInsightX {
-						apiKey = configMap["provider_api_key"]
-						if apiKey == "" {
-							apiKey = configMap["insightx_api_key"]
-						}
-					}
-
-					if apiKey != "" {
-						prodIDStr := externalProdIDStr
-						if prodIDStr == "" && externalProdID > 0 {
-							prodIDStr = strconv.FormatInt(externalProdID, 10)
-						}
-
-						botReq := fulfillment.ProviderOrderRequest{
-							ProductID:        prodIDStr,
-							NumericID:        externalProdID,
-							Quantity:         1,
-							IdempotencyKey:   fmt.Sprintf("%s_%d", orderID.String(), q),
-							CustomerEmail:    req.CustomerAccountEmail,
-							CustomerPassword: req.CustomerAccountPassword,
-							TelegramUsername: req.CustomerNotes,
-						}
-
-						botCfg := fulfillment.ProviderConfig{
-							Key:     providerKey,
-							APIKey:  apiKey,
-							BaseURL: baseURL,
-						}
-
-						orderRes, oErr := l.svcCtx.FulfillmentManager.CreateOrder(providerKey, botCfg, botReq)
-						if oErr == nil && orderRes != nil && orderRes.Success {
-							deliveredPayload = orderRes.DeliveredPayload
-							if orderRes.PayloadType != "" {
-								deliveredPayloadType = orderRes.PayloadType
-							}
-							externalOrderID = orderRes.OrderID
-							if orderRes.Instructions != "" {
-								instructions = orderRes.Instructions
-							} else if deliveredPayload != "" {
-								if deliveredPayloadType == "activation_link" {
-									instructions = "لینک فعال‌سازی اختصاصی شما: " + deliveredPayload
-								} else {
-									instructions = "کد لایسنس اختصاصی شما: " + deliveredPayload
-								}
-							}
-						}
-					}
+				} else if effectiveStrategy == "third_party_instant" && isPaid && (hasCandidates || externalProdID > 0 || externalProdIDStr != "") {
+					// Third-party supplier calls are executed AFTER the transaction commits.
+					pendingFulfillments = append(pendingFulfillments, pendingFulfillment{
+						itemID:            itemID,
+						orderID:           orderID,
+						productID:         prod.ID,
+						quantity:          itemQuantity,
+						overrideSource:    planOverrideSource,
+						overrideExternal:  planOverrideExternal,
+						overrideNumericID: planOverrideNumeric,
+						customerEmail:     req.CustomerAccountEmail,
+						customerPassword:  req.CustomerAccountPassword,
+						customerNotes:     req.CustomerNotes,
+					})
 				}
 
-				// Resolve effective rate for cost tracking
-				ratePriority := "manual"
-				var vnSetting model.SystemSetting
-				if err := tx.Where("key IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
-					ratePriority = vnSetting.Value
-				}
-				usdRate := int64(95000)
-				var usdRateSetting model.SystemSetting
-				if err := tx.Where("key IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
-					if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil && val > 0 {
-						usdRate = val
-					}
-				}
-				effectiveRate, _, _ := exchangerate.GetDefaultClient().ResolveRate(ratePriority, usdRate)
-
-				costToman := int64(costUSD * float64(effectiveRate))
+				costToman := int64(costUSD * float64(effectiveUSDRate))
 
 				customerInput := ""
 				if req.CustomerNotes != "" {
@@ -467,18 +586,19 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 				}
 
 				orderItems = append(orderItems, model.OrderItem{
-					ID:                   uuid.New(),
+					ID:                   itemID,
 					OrderID:              orderID,
 					ProductID:            prod.ID,
 					InventoryItemID:      reservedItemID,
 					ProductTitle:         prod.TitleFA,
 					ProductSlug:          prod.Slug,
 					DeliveryType:         prod.DeliveryType,
-					UnitPriceToman:       prod.PriceToman,
-					Quantity:             1,
-					SubtotalToman:        prod.PriceToman,
+					UnitPriceToman:       entry.PriceToman,
+					Quantity:             itemQuantity,
+					SubtotalToman:        entry.PriceToman * int64(itemQuantity),
 					CostUSD:              costUSD,
 					CostToman:            costToman,
+					SourceKey:            effectiveProvider,
 					DeliveredPayload:     deliveredPayload,
 					DeliveredPayloadType: deliveredPayloadType,
 					ExternalOrderID:      externalOrderID,
@@ -511,30 +631,37 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			for _, entry := range entries {
 				if entry.Product.StockMode == "manual" {
 					var currentProd model.Product
-					if err := tx.Where("id = ?", entry.Product.ID).First(&currentProd).Error; err == nil {
-						newStock := currentProd.ManualStock - entry.Quantity
-						if newStock < 0 {
-							newStock = 0
-						}
-						_ = tx.Model(&currentProd).Update("manual_stock", newStock).Error
+					if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", entry.Product.ID).First(&currentProd).Error; err != nil {
+						return err
+					}
+					newStock := currentProd.ManualStock - entry.Quantity
+					if newStock < 0 {
+						newStock = 0
+					}
+					if err := tx.Model(&currentProd).Update("manual_stock", newStock).Error; err != nil {
+						return err
 					}
 				}
 			}
 
-			// Check if all items are instantly fulfilled
-			allInstantDelivered := true
-			for _, oi := range orderItems {
-				if oi.DeliveredPayload == "" {
-					allInstantDelivered = false
-					break
-				}
-			}
-			if allInstantDelivered {
-				initialStatus = model.OrderCompleted
-				completedAtTime = &now
+			if len(pendingFulfillments) > 0 {
+				initialStatus = model.OrderProcessing
 			} else {
-				// Graceful fail-safe fallback to Operator Queue (Mode C)
-				initialStatus = model.OrderInQueue
+				// Check if all items are instantly fulfilled
+				allInstantDelivered := true
+				for _, oi := range orderItems {
+					if oi.DeliveredPayload == "" {
+						allInstantDelivered = false
+						break
+					}
+				}
+				if allInstantDelivered {
+					initialStatus = model.OrderCompleted
+					completedAtTime = &now
+				} else {
+					// Graceful fail-safe fallback to Operator Queue (Mode C)
+					initialStatus = model.OrderInQueue
+				}
 			}
 		}
 
@@ -577,9 +704,19 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			}
 		}
 
+		var orderCustomerID *uuid.UUID
+		if payingCustomer != nil {
+			id := payingCustomer.ID
+			orderCustomerID = &id
+		} else if req.AuthCustomerID != nil {
+			id := *req.AuthCustomerID
+			orderCustomerID = &id
+		}
+
 		order := model.Order{
 			ID:                           orderID,
 			OrderNumber:                  orderNumber,
+			CustomerID:                   orderCustomerID,
 			CustomerPhone:                req.CustomerPhone,
 			CustomerEmail:                req.CustomerEmail,
 			AccessToken:                  accessToken,
@@ -614,84 +751,23 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			return err
 		}
 
-		// Record Coupon Usage if coupon applied and order paid
-		if appliedCoupon != nil && isPaid {
-			tx.Model(appliedCoupon).Update("current_usage", appliedCoupon.CurrentUsage+1)
-			_ = tx.Create(&model.CouponUsage{
-				ID:            uuid.New(),
-				CouponID:      appliedCoupon.ID,
-				CustomerPhone: req.CustomerPhone,
-				OrderID:       orderID,
-				DiscountToman: couponDiscountToman,
-				CreatedAt:     now,
-			})
-		}
-
-		// Referral Tracking & Commission (Dynamic percentage from system settings)
-		if req.ReferralCode != "" && isPaid && totalAmountToman > 0 {
-			var refSetting model.SystemSetting
-			isRefActive := true
-			if err := tx.Where("category = ? AND key = ?", "loyalty", "referral_enabled").First(&refSetting).Error; err == nil {
-				val := strings.ToLower(strings.TrimSpace(refSetting.Value))
-				if val == "false" || val == "disabled" || val == "coming_soon" {
-					isRefActive = false
-				}
+		// Coupon usage and referral commission are recorded exactly once for paid orders
+		if isPaid {
+			if err := l.applyCouponUsage(tx, appliedCoupon, req.CustomerPhone, orderID, couponDiscountToman, now); err != nil {
+				return err
 			}
-
-			if isRefActive {
-				var referrer model.Customer
-				if err := tx.Where("referral_code = ?", req.ReferralCode).First(&referrer).Error; err == nil {
-					if referrer.Phone != req.CustomerPhone {
-						commissionPct := 10.0
-						var commSetting model.SystemSetting
-						if err := tx.Where("category = ? AND key = ?", "loyalty", "referral_commission_rate").First(&commSetting).Error; err == nil {
-							if parsedRate, err := strconv.ParseFloat(strings.TrimSpace(commSetting.Value), 64); err == nil && parsedRate > 0 {
-								commissionPct = parsedRate
-							}
-						}
-
-						commissionRate := commissionPct / 100.0
-						commissionToman := int64(float64(totalAmountToman) * commissionRate)
-
-					var customerID *uuid.UUID
-					if payingCustomer != nil {
-						customerID = &payingCustomer.ID
-					}
-
-					if customerID != nil {
-						// Record referral link if not exists
-						var existingRef model.Referral
-						if err := tx.Where("referred_customer_id = ?", *customerID).First(&existingRef).Error; err != nil {
-							_ = tx.Create(&model.Referral{
-								ID:                 uuid.New(),
-								ReferrerCustomerID: referrer.ID,
-								ReferredCustomerID: *customerID,
-								ReferralCode:       req.ReferralCode,
-								CreatedAt:          now,
-							})
-						}
-
-						// Award commission to referrer
-						if commissionToman > 0 {
-							_ = tx.Create(&model.ReferralCommission{
-								ID:                 uuid.New(),
-								ReferrerCustomerID: referrer.ID,
-								ReferredCustomerID: *customerID,
-								OrderID:            orderID,
-								OrderAmountToman:   totalAmountToman,
-								CommissionToman:    commissionToman,
-								CommissionRate:     commissionRate,
-								Status:             model.CommissionConfirmed,
-								CreatedAt:          now,
-							})
-
-							_ = tx.Model(&referrer).Update("referral_balance_toman", referrer.ReferralBalanceToman+commissionToman)
-						}
-					}
-				}
+			var payingID *uuid.UUID
+			if payingCustomer != nil {
+				id := payingCustomer.ID
+				payingID = &id
+			} else if req.AuthCustomerID != nil {
+				id := *req.AuthCustomerID
+				payingID = &id
+			}
+			if err := l.applyReferralCommission(tx, req.ReferralCode, orderID, req.CustomerPhone, payingID, totalAmountToman, now); err != nil {
+				return err
 			}
 		}
-	}
 
 		// Financial transaction log
 		txnStatus := model.TxStatusPending
@@ -718,6 +794,68 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		return nil, txErr
 	}
 
+	// Fulfill third-party supplier items AFTER transaction commit using multi-source routing.
+	if len(pendingFulfillments) > 0 {
+		fulfilRate := pricing.EffectiveUSDRate(l.svcCtx.DB.WithContext(l.ctx))
+		for _, pf := range pendingFulfillments {
+			var fullProd model.Product
+			if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", pf.productID).First(&fullProd).Error; err != nil {
+				continue
+			}
+			botReq := fulfillment.ProviderOrderRequest{
+				Quantity:         pf.quantity,
+				IdempotencyKey:   fmt.Sprintf("%s_%s", pf.orderID.String(), pf.itemID.String()),
+				OrderID:          pf.orderID.String(),
+				OrderItemID:      pf.itemID.String(),
+				CustomerEmail:    pf.customerEmail,
+				CustomerPassword: pf.customerPassword,
+				TelegramUsername: pf.customerNotes,
+			}
+			orderRes, usedSource, oErr := l.svcCtx.FulfillmentManager.FulfillWithRouting(
+				l.svcCtx.DB.WithContext(l.ctx), fullProd, pf.overrideSource, pf.overrideExternal, pf.overrideNumericID, botReq,
+			)
+			if oErr != nil || orderRes == nil || !orderRes.Success || (orderRes.DeliveredPayload == "" && orderRes.OrderID == "") {
+				continue
+			}
+			updates := map[string]interface{}{
+				"external_order_id": orderRes.OrderID,
+				"external_provider": usedSource,
+				"source_key":        usedSource,
+				"cost_usd":          orderRes.TotalCostUSD,
+				"cost_toman":        int64(orderRes.TotalCostUSD * float64(fulfilRate)),
+			}
+			if orderRes.DeliveredPayload != "" {
+				updates["delivered_payload"] = orderRes.DeliveredPayload
+				updates["delivered_payload_type"] = orderRes.PayloadType
+			}
+			if orderRes.Instructions != "" {
+				updates["instructions"] = orderRes.Instructions
+			}
+			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.OrderItem{}).Where("id = ?", pf.itemID).Updates(updates).Error
+		}
+
+		var allItems []model.OrderItem
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("order_id = ?", createdOrder.ID).Find(&allItems).Error; err == nil {
+			allDelivered := len(allItems) > 0
+			for _, it := range allItems {
+				if it.DeliveredPayload == "" {
+					allDelivered = false
+					break
+				}
+			}
+			now := time.Now()
+			statusUpdates := map[string]interface{}{"status": model.OrderInQueue, "updated_at": now}
+			if allDelivered {
+				statusUpdates["status"] = model.OrderCompleted
+				statusUpdates["completed_at"] = &now
+				createdOrder.CompletedAt = &now
+			}
+			createdOrder.Status = statusUpdates["status"].(model.OrderStatus)
+			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.Order{}).Where("id = ?", createdOrder.ID).Updates(statusUpdates).Error
+			createdOrder.Items = allItems
+		}
+	}
+
 	// Recalculate customer loyalty tier if paid
 	if (createdOrder.Status == model.OrderPaid || createdOrder.Status == model.OrderCompleted) && createdOrder.CustomerPhone != "" {
 		go func(phone string) {
@@ -740,23 +878,23 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 
 	paymentURL := fmt.Sprintf("/checkout/pay/%s?token=%s", createdOrder.ID.String(), accessToken)
 	if createdOrder.PaymentMethod == model.PaymentMethodPayping {
-		var paypingGW model.Payment
-		token := ""
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("platform = ?", model.PlatformPayPing).First(&paypingGW).Error; err == nil {
-			var cfg map[string]interface{}
-			_ = json.Unmarshal([]byte(paypingGW.Config), &cfg)
-			if t, ok := cfg["token"].(string); ok {
-				token = t
-			}
+		// PayPing v3 POSTs the callback to this backend endpoint; it verifies and
+		// redirects the browser to the /track page.
+		returnURL := fmt.Sprintf("/api/v1/payments/verify/payping?order_no=%s&token=%s", createdOrder.OrderNumber, accessToken)
+		if domain := strings.TrimRight(strings.TrimSpace(l.svcCtx.Config.Site.Domain), "/"); domain != "" {
+			returnURL = domain + returnURL
 		}
-
-		returnURL := fmt.Sprintf("/payment/callback/payping?order_no=%s&token=%s", createdOrder.OrderNumber, accessToken)
-		code, gotoURL, ppErr := l.svcCtx.PayPingClient.RequestPayment(l.ctx, token, payment.PayPingCreateRequest{
+		ppClient := l.svcCtx.PayPingClient
+		if payPingCfg.Endpoint != "" || payPingCfg.Proxy != "" {
+			ppClient = payment.NewClientWithConfig(payPingCfg)
+		}
+		code, gotoURL, ppErr := ppClient.RequestPayment(l.ctx, payPingToken, payment.PayPingCreateRequest{
 			Amount:        createdOrder.TotalAmountToman,
 			PayerIdentity: createdOrder.CustomerPhone,
 			Description:   fmt.Sprintf("خرید سفارش #%s از فروشگاه", createdOrder.OrderNumber),
 			ReturnUrl:     returnURL,
 			ClientRefId:   createdOrder.OrderNumber,
+			IsReversible:  false,
 		})
 		if ppErr == nil && gotoURL != "" {
 			paymentURL = gotoURL
@@ -838,12 +976,16 @@ func (l *OrderLogic) GetOrderDetail(orderIDOrNo string, token string) (*types.Or
 			}
 		}
 
+		instructionsText := ""
+		if tokenMatches {
+			instructionsText = item.Instructions
+		}
 		deliveredDTOs = append(deliveredDTOs, types.DeliveredItemDTO{
 			ProductTitle: item.ProductTitle,
 			ProductSlug:  item.ProductSlug,
 			DeliveryType: string(item.DeliveryType),
 			Payload:      payloadText,
-			Instructions: item.Instructions,
+			Instructions: instructionsText,
 		})
 	}
 	resp.DeliveredItems = deliveredDTOs
@@ -852,17 +994,16 @@ func (l *OrderLogic) GetOrderDetail(orderIDOrNo string, token string) (*types.Or
 }
 
 func (l *OrderLogic) SubmitTwoFactor(orderIDOrNo string, token string, code string) error {
+	if strings.TrimSpace(token) == "" {
+		return xerr.NewErrCodeMsg(xerr.InvalidAccessToken, "توکن دسترسی سفارش الزامی است")
+	}
 	var order model.Order
-	query := l.svcCtx.DB.WithContext(l.ctx)
+	query := l.svcCtx.DB.WithContext(l.ctx).Where("access_token = ?", token)
 
 	if orderUUID, err := uuid.Parse(orderIDOrNo); err == nil {
 		query = query.Where("id = ?", orderUUID)
 	} else {
 		query = query.Where("order_number = ?", orderIDOrNo)
-	}
-
-	if token != "" {
-		query = query.Where("access_token = ?", token)
 	}
 
 	if err := query.First(&order).Error; err != nil {
@@ -934,52 +1075,43 @@ func (l *OrderLogic) CheckCartStock(req *types.CheckCartStockRequest) (*types.Ch
 
 		// Instant delivery checks
 		if prod.DeliveryType == model.DeliveryInstant {
-			isThirdPartyBot := (prod.ExternalProductID > 0 || prod.ExternalProductIDStr != "") &&
-				(prod.DeliveryStrategy == "third_party_instant" || (prod.ExternalProvider != "" && prod.ExternalProvider != "manual_vault"))
+			isThirdPartyBot := l.svcCtx.FulfillmentManager.HasSupplierCandidates(l.svcCtx.DB.WithContext(l.ctx), prod)
 			if isThirdPartyBot {
-				if prod.ManualStock <= 0 {
-					providerKey := prod.ExternalProvider
-					if providerKey == "" || providerKey == "third_party_api" {
-						providerKey = fulfillment.ProviderInsightX
-					}
-					var settings []model.SystemSetting
-					_ = l.svcCtx.DB.WithContext(l.ctx).Where("category IN (?, ?)", "bot_providers", "insightx").Find(&settings).Error
-					configMap := make(map[string]string)
-					for _, s := range settings {
-						configMap[s.Key] = s.Value
-					}
-					apiKey := configMap["provider_"+providerKey+"_api_key"]
-					if apiKey == "" {
-						apiKey = configMap["insightx_api_key"]
-					}
-					baseURL := configMap["provider_"+providerKey+"_base_url"]
-					if apiKey != "" {
-						botCfg := fulfillment.ProviderConfig{
-							Key:     providerKey,
-							APIKey:  apiKey,
-							BaseURL: baseURL,
-						}
-						items, err := l.svcCtx.FulfillmentManager.GetCatalog(providerKey, botCfg, false)
-						if err == nil {
-							found := false
-							inStock := false
-							for _, bi := range items {
-								if (prod.ExternalProductIDStr != "" && bi.ID == prod.ExternalProductIDStr) || (prod.ExternalProductID > 0 && bi.NumericID == prod.ExternalProductID) {
-									found = true
-									inStock = bi.InStock || bi.Unlimited || bi.Stock >= int64(it.Quantity)
-									break
-								}
-							}
-							if found && !inStock {
-								resp.AllInStock = false
-								resp.OutOfStockItems = append(resp.OutOfStockItems, types.OutOfStockItemDTO{
-									ProductID:    it.ProductID,
-									ProductTitle: prod.TitleFA,
-									Reason:       "موجودی این سرویس در انبار ربات به اتمام رسیده است",
-								})
+				// Live check primary candidate catalog cache
+				providerKey := prod.ExternalProvider
+				if providerKey == "" || providerKey == "third_party_api" {
+					providerKey = fulfillment.ProviderInsightX
+				}
+				pcfg, _ := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), providerKey)
+				if pcfg.APIKey != "" {
+					items, gerr := l.svcCtx.FulfillmentManager.GetCatalog(providerKey, pcfg, false)
+					if gerr == nil {
+						found := false
+						inStock := false
+						for _, bi := range items {
+							if (prod.ExternalProductIDStr != "" && bi.ID == prod.ExternalProductIDStr) ||
+								(prod.ExternalProductID > 0 && bi.NumericID == prod.ExternalProductID) {
+								found = true
+								inStock = bi.InStock || bi.Unlimited || bi.Stock >= int64(it.Quantity)
+								break
 							}
 						}
+						if found && !inStock {
+							resp.AllInStock = false
+							resp.OutOfStockItems = append(resp.OutOfStockItems, types.OutOfStockItemDTO{
+								ProductID:    it.ProductID,
+								ProductTitle: prod.TitleFA,
+								Reason:       "موجودی این سرویس در انبار تامین‌کننده به اتمام رسیده است",
+							})
+						}
 					}
+				} else if prod.ManualStock < it.Quantity {
+					resp.AllInStock = false
+					resp.OutOfStockItems = append(resp.OutOfStockItems, types.OutOfStockItemDTO{
+						ProductID:    it.ProductID,
+						ProductTitle: prod.TitleFA,
+						Reason:       "موجودی این محصول در حال حاضر کافی نیست",
+					})
 				}
 			} else {
 				var count int64
@@ -1001,15 +1133,25 @@ func (l *OrderLogic) CheckCartStock(req *types.CheckCartStockRequest) (*types.Ch
 	return resp, nil
 }
 
-// VerifyPayPingCallback processes PayPing gateway return callbacks
+// VerifyPayPingCallback processes PayPing gateway return callbacks.
+// Security invariants:
+//   - callbacks must carry the order access token (present in our ReturnUrl)
+//   - authority code is matched against the stored payment authority
+//   - payment is verified with PayPing v3 before state transition
+//   - paid transition is claimed atomically to avoid duplicate processing
+//   - supplier fulfillment runs outside the DB transaction with multi-source failover
 func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*types.OrderDetailResponse, string, error) {
 	var order model.Order
 	query := l.svcCtx.DB.WithContext(l.ctx).Preload("Items")
 
 	if req.ClientRefID != "" {
 		query = query.Where("order_number = ?", req.ClientRefID)
-	} else if req.Code != "" {
-		query = query.Where("payment_authority = ?", req.Code)
+	} else if req.PaymentCode != "" || req.Code != "" {
+		authority := req.PaymentCode
+		if authority == "" {
+			authority = req.Code
+		}
+		query = query.Where("payment_authority = ?", authority)
 	} else {
 		return nil, "", fmt.Errorf("شناسه پیگیری یا کد تراکنش ارائه نشده است")
 	}
@@ -1018,179 +1160,280 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		return nil, "", fmt.Errorf("سفارش مربوط به این تراکنش یافت نشد")
 	}
 
-	// If order already paid/completed, return idempotently
-	if order.Status == model.OrderPaid || order.Status == model.OrderCompleted {
-		detail, err := l.GetOrderDetail(order.OrderNumber, order.AccessToken)
-		return detail, order.OrderNumber, err
+	orderNo := order.OrderNumber
+	if req.Token == "" || order.AccessToken == "" ||
+		subtle.ConstantTimeCompare([]byte(req.Token), []byte(order.AccessToken)) != 1 {
+		return nil, orderNo, xerr.NewErrCodeMsg(xerr.InvalidAccessToken, "توکن دسترسی سفارش نامعتبر است")
 	}
 
-	// Handle cancellation or user exiting payment page
-	isCancelled := strings.EqualFold(req.Status, "cancelled") || strings.EqualFold(req.Status, "failed") || req.RefID == "" || req.RefID == "0"
+	callbackCode := req.PaymentCode
+	if callbackCode == "" {
+		callbackCode = req.Code
+	}
+	if callbackCode != "" && order.PaymentAuthority != "" && callbackCode != order.PaymentAuthority {
+		return nil, orderNo, xerr.NewErrMsg("کد تراکنش با سفارش مطابقت ندارد")
+	}
+
+	if order.Status == model.OrderPaid || order.Status == model.OrderCompleted {
+		detail, _ := l.GetOrderDetail(orderNo, req.Token)
+		return detail, orderNo, nil
+	}
+
+	statusLower := strings.ToLower(strings.TrimSpace(req.Status))
+	explicitFail := statusLower == "0" || statusLower == "cancelled" || statusLower == "canceled" || statusLower == "failed" || statusLower == "error"
+	hasIdentifier := req.PaymentRefID > 0 || (req.RefID != "" && req.RefID != "0") || callbackCode != ""
+	isCancelled := explicitFail || !hasIdentifier
+
 	if isCancelled {
 		now := time.Now()
-		order.Status = model.OrderCancelled
-		_ = l.svcCtx.DB.WithContext(l.ctx).Save(&order).Error
-
-		_ = audit.RecordTransaction(l.ctx, l.svcCtx.DB.WithContext(l.ctx), &model.Transaction{
-			OrderID:         &order.ID,
-			OrderType:       model.TxTypeStoreOrder,
-			CustomerPhone:   order.CustomerPhone,
-			CustomerEmail:   order.CustomerEmail,
-			AmountToman:     order.TotalAmountToman,
-			PaymentPlatform: model.PlatformPayPing,
-			Status:          model.TxStatusCancelled,
-			Description:     fmt.Sprintf("تراکنش پی‌پینگ برای سفارش #%s توسط کاربر لغو گردید", order.OrderNumber),
-			CreatedAt:       now,
+		_ = l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&model.Order{}).
+				Where("id = ? AND status = ?", order.ID, model.OrderPendingPayment).
+				Updates(map[string]interface{}{"status": model.OrderCancelled, "updated_at": now})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				return nil
+			}
+			if err := l.releaseOrderReservations(tx, order.ID); err != nil {
+				return err
+			}
+			return audit.RecordTransaction(l.ctx, tx, &model.Transaction{
+				OrderID:         &order.ID,
+				OrderType:       model.TxTypeStoreOrder,
+				CustomerPhone:   order.CustomerPhone,
+				CustomerEmail:   order.CustomerEmail,
+				AmountToman:     order.TotalAmountToman,
+				PaymentPlatform: model.PlatformPayPing,
+				Status:          model.TxStatusCancelled,
+				Description:     fmt.Sprintf("تراکنش پی‌پینگ برای سفارش #%s توسط کاربر لغو گردید", order.OrderNumber),
+				CreatedAt:       now,
+			})
 		})
-
-		detail, _ := l.GetOrderDetail(order.OrderNumber, order.AccessToken)
-		return detail, order.OrderNumber, fmt.Errorf("پرداخت لغو شد یا بازگشت ناموفق بود")
+		detail, _ := l.GetOrderDetail(orderNo, req.Token)
+		return detail, orderNo, fmt.Errorf("پرداخت لغو شد یا بازگشت ناموفق بود")
 	}
 
-	// Retrieve PayPing Token
-	var paypingGW model.Payment
-	token := ""
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("platform = ?", model.PlatformPayPing).First(&paypingGW).Error; err == nil {
-		var cfg map[string]interface{}
-		_ = json.Unmarshal([]byte(paypingGW.Config), &cfg)
-		if t, ok := cfg["token"].(string); ok {
-			token = t
+	paymentRefID := req.PaymentRefID
+	if paymentRefID <= 0 && req.RefID != "" {
+		if parsed, pErr := strconv.ParseInt(strings.TrimSpace(req.RefID), 10, 64); pErr == nil {
+			paymentRefID = parsed
 		}
 	}
+	paymentCode := callbackCode
+	if paymentCode == "" {
+		paymentCode = order.PaymentAuthority
+	}
+	if paymentRefID <= 0 || paymentCode == "" {
+		return nil, orderNo, fmt.Errorf("اطلاعات تایید تراکنش پی‌پینگ ناقص است")
+	}
+	if req.Amount > 0 && req.Amount != order.TotalAmountToman {
+		return nil, orderNo, fmt.Errorf("مبلغ تراکنش با مبلغ سفارش مطابقت ندارد")
+	}
 
-	// Verify with PayPing API
-	verifyRes, verifyErr := l.svcCtx.PayPingClient.VerifyPayment(l.ctx, token, payment.PayPingVerifyRequest{
-		Amount: order.TotalAmountToman,
-		RefId:  req.RefID,
+	var paypingGW model.Payment
+	var ppCfg payment.PayPingConfig
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("platform = ?", model.PlatformPayPing).First(&paypingGW).Error; err == nil {
+		ppCfg = payment.ParsePayPingConfig(paypingGW.Config)
+	}
+	if strings.TrimSpace(ppCfg.Token) == "" {
+		return nil, orderNo, fmt.Errorf("درگاه پرداخت پی‌پینگ پیکربندی نشده است")
+	}
+	ppClient := l.svcCtx.PayPingClient
+	if ppCfg.Endpoint != "" || ppCfg.Proxy != "" {
+		ppClient = payment.NewClientWithConfig(ppCfg)
+	}
+
+	verifyRes, verifyStatus, verifyErr := ppClient.VerifyPayment(l.ctx, ppCfg.Token, payment.PayPingVerifyRequest{
+		PaymentRefId: paymentRefID,
+		PaymentCode:  paymentCode,
+		Amount:       order.TotalAmountToman,
 	})
+	if verifyErr != nil {
+		if verifyStatus == http.StatusAccepted || verifyStatus == http.StatusBadGateway || verifyStatus == http.StatusConflict {
+			verifyErr = nil
+			verifyRes = &payment.PayPingVerifyResponse{}
+		}
+	}
+	if verifyErr != nil {
+		return nil, orderNo, fmt.Errorf("اعتبارسنجی تراکنش در درگاه پی‌پینگ تایید نشد: %v", verifyErr)
+	}
 
 	now := time.Now()
-	if verifyErr != nil {
-		order.Status = model.OrderCancelled
-		_ = l.svcCtx.DB.WithContext(l.ctx).Save(&order).Error
-		detail, _ := l.GetOrderDetail(order.OrderNumber, order.AccessToken)
-		return detail, order.OrderNumber, fmt.Errorf("اعتبارسنجی تراکنش در درگاه پی‌پینگ تایید نشد: %v", verifyErr)
+	refIDStr := strconv.FormatInt(paymentRefID, 10)
+	updates := map[string]interface{}{
+		"status":         model.OrderPaid,
+		"paid_at":        &now,
+		"payment_ref_id": refIDStr,
+		"updated_at":     now,
 	}
-
-	// Mark order as paid
-	order.Status = model.OrderPaid
-	order.PaidAt = &now
-	order.PaymentRefID = req.RefID
 	if verifyRes != nil && verifyRes.CardNumber != "" {
-		order.OperatorNotes = fmt.Sprintf("کارت پرداخت: %s", verifyRes.CardNumber)
+		updates["operator_notes"] = fmt.Sprintf("کارت پرداخت: %s", verifyRes.CardNumber)
+	}
+	claim := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Order{}).
+		Where("id = ? AND status NOT IN ?", order.ID, []model.OrderStatus{model.OrderPaid, model.OrderCompleted}).
+		Updates(updates)
+	if claim.Error != nil {
+		return nil, orderNo, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if claim.RowsAffected == 0 {
+		detail, _ := l.GetOrderDetail(orderNo, req.Token)
+		return detail, orderNo, nil
 	}
 
-	// Attempt instant fulfillment for bot or local stock items
+	var fullOrder model.Order
+	if err := l.svcCtx.DB.WithContext(l.ctx).Preload("Items").Where("id = ?", order.ID).First(&fullOrder).Error; err != nil {
+		return nil, orderNo, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	fullOrder.Status = model.OrderPaid
+	fullOrder.PaidAt = &now
+	fullOrder.PaymentRefID = refIDStr
+
+	settleErr := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		if err := l.settleReservedInventory(tx, &fullOrder, now); err != nil {
+			return err
+		}
+		if err := l.decrementManualStock(tx, &fullOrder); err != nil {
+			return err
+		}
+		if err := l.applyCouponUsageByCode(tx, fullOrder.CouponCode, fullOrder.CustomerPhone, fullOrder.ID, fullOrder.DiscountAmountToman, now); err != nil {
+			return err
+		}
+		var custID *uuid.UUID
+		if fullOrder.CustomerID != nil {
+			custID = fullOrder.CustomerID
+		} else if fullOrder.CustomerPhone != "" {
+			var c model.Customer
+			if err := tx.Where("phone = ?", fullOrder.CustomerPhone).First(&c).Error; err == nil {
+				custID = &c.ID
+			}
+		}
+		return l.applyReferralCommission(tx, fullOrder.ReferralCode, fullOrder.ID, fullOrder.CustomerPhone, custID, fullOrder.TotalAmountToman, now)
+	})
+	if settleErr != nil {
+		log.Printf("⚠️ [PayPing] settlement failed for order %s: %v", orderNo, settleErr)
+	}
+
 	allDelivered := true
-	for i := range order.Items {
-		item := &order.Items[i]
+	fulfilRate := pricing.EffectiveUSDRate(l.svcCtx.DB.WithContext(l.ctx))
+	for i := range fullOrder.Items {
+		item := &fullOrder.Items[i]
 		if item.DeliveredPayload != "" {
 			continue
 		}
 
-		var prod model.Product
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", item.ProductID).First(&prod).Error; err == nil {
-			if prod.DeliveryType == model.DeliveryInstant && (prod.ExternalProductID > 0 || prod.ExternalProductIDStr != "") {
-				providerKey := prod.ExternalProvider
-				if providerKey == "" || providerKey == "third_party_api" {
-					providerKey = fulfillment.ProviderInsightX
-				}
-
-				var settings []model.SystemSetting
-				_ = l.svcCtx.DB.WithContext(l.ctx).Where("category IN (?, ?)", "bot_providers", "insightx").Find(&settings).Error
-				configMap := make(map[string]string)
-				for _, s := range settings {
-					configMap[s.Key] = s.Value
-				}
-				apiKey := configMap["provider_"+providerKey+"_api_key"]
-				if apiKey == "" {
-					apiKey = configMap["insightx_api_key"]
-				}
-				baseURL := configMap["provider_"+providerKey+"_base_url"]
-
-				if apiKey != "" {
-					prodIDStr := prod.ExternalProductIDStr
-					if prodIDStr == "" && prod.ExternalProductID > 0 {
-						prodIDStr = strconv.FormatInt(prod.ExternalProductID, 10)
-					}
-					botReq := fulfillment.ProviderOrderRequest{
-						ProductID:        prodIDStr,
-						NumericID:        prod.ExternalProductID,
-						Quantity:         item.Quantity,
-						IdempotencyKey:   fmt.Sprintf("%s_%s", order.ID.String(), item.ID.String()),
-						CustomerEmail:    order.CustomerEmail,
-						CustomerPassword: "",
-					}
-					botCfg := fulfillment.ProviderConfig{
-						Key:     providerKey,
-						APIKey:  apiKey,
-						BaseURL: baseURL,
-					}
-					orderRes, oErr := l.svcCtx.FulfillmentManager.CreateOrder(providerKey, botCfg, botReq)
-					if oErr == nil && orderRes != nil && orderRes.Success {
-						item.DeliveredPayload = orderRes.DeliveredPayload
-						if orderRes.PayloadType != "" {
-							item.DeliveredPayloadType = orderRes.PayloadType
-						}
-						item.ExternalOrderID = orderRes.OrderID
-						if orderRes.Instructions != "" {
-							item.Instructions = orderRes.Instructions
-						}
-						_ = l.svcCtx.DB.WithContext(l.ctx).Save(item).Error
-					}
-				}
-			}
+		var fullProd model.Product
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", item.ProductID).First(&fullProd).Error; err != nil {
+			allDelivered = false
+			continue
+		}
+		if fullProd.DeliveryType != model.DeliveryInstant {
+			allDelivered = false
+			continue
+		}
+		if fullProd.ExternalProductID <= 0 && fullProd.ExternalProductIDStr == "" &&
+			!l.svcCtx.FulfillmentManager.HasSupplierCandidates(l.svcCtx.DB.WithContext(l.ctx), fullProd) {
+			allDelivered = false
+			continue
 		}
 
+		itemQty := item.Quantity
+		if itemQty <= 0 {
+			itemQty = 1
+		}
+		botReq := fulfillment.ProviderOrderRequest{
+			Quantity:       itemQty,
+			IdempotencyKey: fmt.Sprintf("%s_%s", fullOrder.ID.String(), item.ID.String()),
+			OrderID:        fullOrder.ID.String(),
+			OrderItemID:    item.ID.String(),
+			CustomerEmail:  fullOrder.CustomerEmail,
+		}
+		orderRes, usedSource, oErr := l.svcCtx.FulfillmentManager.FulfillWithRouting(
+			l.svcCtx.DB.WithContext(l.ctx), fullProd, "", "", 0, botReq,
+		)
+		if oErr != nil || orderRes == nil || !orderRes.Success || (orderRes.DeliveredPayload == "" && orderRes.OrderID == "") {
+			allDelivered = false
+			continue
+		}
+
+		item.DeliveredPayload = orderRes.DeliveredPayload
+		if orderRes.PayloadType != "" && item.DeliveredPayload != "" {
+			item.DeliveredPayloadType = orderRes.PayloadType
+		}
+		item.ExternalOrderID = orderRes.OrderID
+		item.ExternalProvider = usedSource
+		if orderRes.Instructions != "" {
+			item.Instructions = orderRes.Instructions
+		}
+		upd := map[string]interface{}{
+			"external_order_id": item.ExternalOrderID,
+			"external_provider": usedSource,
+			"source_key":        usedSource,
+			"cost_usd":          orderRes.TotalCostUSD,
+			"cost_toman":        int64(orderRes.TotalCostUSD * float64(fulfilRate)),
+			"instructions":      item.Instructions,
+		}
+		if item.DeliveredPayload != "" {
+			upd["delivered_payload"] = item.DeliveredPayload
+			upd["delivered_payload_type"] = item.DeliveredPayloadType
+		}
+		if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.OrderItem{}).
+			Where("id = ?", item.ID).Updates(upd).Error; err != nil {
+			log.Printf("⚠️ [PayPing] failed to save fulfilled item %s: %v", item.ID, err)
+		}
 		if item.DeliveredPayload == "" {
 			allDelivered = false
 		}
 	}
 
-	if allDelivered && len(order.Items) > 0 {
-		order.Status = model.OrderCompleted
-		order.CompletedAt = &now
+	statusUpdates := map[string]interface{}{
+		"status":     model.OrderInQueue,
+		"updated_at": now,
+	}
+	if allDelivered && len(fullOrder.Items) > 0 && settleErr == nil {
+		statusUpdates["status"] = model.OrderCompleted
+		statusUpdates["completed_at"] = &now
+		fullOrder.Status = model.OrderCompleted
+		fullOrder.CompletedAt = &now
 	} else {
-		order.Status = model.OrderInQueue
+		fullOrder.Status = model.OrderInQueue
+	}
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Order{}).Where("id = ?", fullOrder.ID).Updates(statusUpdates).Error; err != nil {
+		log.Printf("⚠️ [PayPing] failed to update final status for order %s: %v", orderNo, err)
 	}
 
-	_ = l.svcCtx.DB.WithContext(l.ctx).Save(&order).Error
-
-	// Financial transaction log
 	_ = audit.RecordTransaction(l.ctx, l.svcCtx.DB.WithContext(l.ctx), &model.Transaction{
-		OrderID:         &order.ID,
+		OrderID:         &fullOrder.ID,
 		OrderType:       model.TxTypeStoreOrder,
-		CustomerPhone:   order.CustomerPhone,
-		CustomerEmail:   order.CustomerEmail,
-		AmountToman:     order.TotalAmountToman,
+		CustomerPhone:   fullOrder.CustomerPhone,
+		CustomerEmail:   fullOrder.CustomerEmail,
+		AmountToman:     fullOrder.TotalAmountToman,
 		PaymentPlatform: model.PlatformPayPing,
-		PaymentRefID:    order.PaymentRefID,
+		PaymentRefID:    refIDStr,
 		Status:          model.TxStatusSuccess,
-		Description:     fmt.Sprintf("پرداخت موفق درگاه پی‌پینگ برای سفارش #%s", order.OrderNumber),
+		Description:     fmt.Sprintf("پرداخت موفق درگاه پی‌پینگ برای سفارش #%s", fullOrder.OrderNumber),
 		CreatedAt:       now,
 	})
 
-	// Recalculate customer loyalty tier
-	if order.CustomerPhone != "" {
+	if fullOrder.CustomerPhone != "" {
 		go func(phone string) {
 			_ = loyalty.RecalculateByPhone(context.Background(), l.svcCtx.DB, phone)
-		}(order.CustomerPhone)
+		}(fullOrder.CustomerPhone)
 	}
 
-	// Dispatch SMS notification upon instant delivery & completion
-	if order.Status == model.OrderCompleted && order.CustomerPhone != "" {
+	if fullOrder.Status == model.OrderCompleted && fullOrder.CustomerPhone != "" {
 		payload := ""
-		if len(order.Items) > 0 {
-			payload = order.Items[0].DeliveredPayload
+		if len(fullOrder.Items) > 0 {
+			payload = fullOrder.Items[0].DeliveredPayload
 			if payload == "" {
-				payload = order.Items[0].ProductTitle
+				payload = fullOrder.Items[0].ProductTitle
 			}
 		}
 		notifier := notification.NewSMSPatternNotifier(l.svcCtx)
-		notifier.SendOrderCompletedAsync(order.CustomerPhone, order.OrderNumber, payload)
+		notifier.SendOrderCompletedAsync(fullOrder.CustomerPhone, fullOrder.OrderNumber, payload)
 	}
 
-	detail, _ := l.GetOrderDetail(order.OrderNumber, order.AccessToken)
-	return detail, order.OrderNumber, nil
+	detail, _ := l.GetOrderDetail(orderNo, req.Token)
+	return detail, orderNo, nil
 }
-

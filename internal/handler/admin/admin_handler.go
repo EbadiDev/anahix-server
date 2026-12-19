@@ -1,18 +1,14 @@
 package admin
 
 import (
- "errors"
- "fmt"
- "net/http"
- "strconv"
- "strings"
- "sync"
- "time"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
 
- "github.com/EbadiDev/anahix-server/internal/logic/admin"
+	"github.com/EbadiDev/anahix-server/internal/logic/admin"
 	"github.com/EbadiDev/anahix-server/internal/logic/audit"
 	"github.com/EbadiDev/anahix-server/internal/logic/public"
-	"github.com/EbadiDev/anahix-server/internal/middleware"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
@@ -26,49 +22,10 @@ type AdminHandler struct {
 	svcCtx *svc.ServiceContext
 }
 
-var (
-	adminLoginAttemptsMu sync.Mutex
-	adminLoginAttempts   = make(map[string]int)
-)
-
-func toPersianDigits(n int) string {
-	s := strconv.Itoa(n)
-	replacer := strings.NewReplacer(
-		"0", "۰", "1", "۱", "2", "۲", "3", "۳", "4", "۴",
-		"5", "۵", "6", "۶", "7", "۷", "8", "۸", "9", "۹",
-	)
-	return replacer.Replace(s)
-}
-
 func (h *AdminHandler) CheckIPStatus(c *gin.Context) {
-	clientIP := c.ClientIP()
-	if clientIP == "127.0.0.1" || clientIP == "::1" || clientIP == "localhost" {
-		result.HttpResult(c, gin.H{
-			"is_banned": false,
-			"ip":        clientIP,
-		}, nil)
-		return
-	}
-
-	var banned model.BannedIP
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Where("ip_address = ?", clientIP).
-		First(&banned).Error
-	if err == nil {
-		result.HttpResult(c, gin.H{
-			"is_banned":    true,
-			"reason":       banned.Reason,
-			"is_site_user": banned.IsSiteUser,
-			"kick_out":     !banned.IsSiteUser,
-			"ip":           clientIP,
-		}, nil)
-		return
-	}
-
-	result.HttpResult(c, gin.H{
-		"is_banned": false,
-		"ip":        clientIP,
-	}, nil)
+	l := admin.NewAuthLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.CheckIPStatus(c.ClientIP())
+	result.HttpResult(c, resp, err)
 }
 
 func NewAdminHandler(svcCtx *svc.ServiceContext) *AdminHandler {
@@ -94,252 +51,13 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		return
 	}
 
-	username := strings.TrimSpace(req.Username)
-	if username == "" || req.Password == "" {
-		result.HttpResult(c, nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "نام کاربری و کلمه عبور الزامی است"))
-		return
-	}
-
-	clientIP := c.ClientIP()
-	attemptKey := fmt.Sprintf("%s:%s", clientIP, strings.ToLower(username))
-
-	// 0. Check if client IP is ALREADY banned
-	var bannedIP model.BannedIP
-	if h.svcCtx.DB.WithContext(c.Request.Context()).Where("ip_address = ?", clientIP).First(&bannedIP).Error == nil {
-		result.HttpResult(c, gin.H{
-			"is_banned":    true,
-			"is_site_user": bannedIP.IsSiteUser,
-			"kick_out":     !bannedIP.IsSiteUser,
-		}, xerr.NewErrCodeMsg(xerr.Forbidden, fmt.Sprintf("دسترسی این آدرس IP مسدود است. علت: %s", bannedIP.Reason)))
-		return
-	}
-
-	// 1. Check if AdminUser exists
-	var adminUser model.AdminUser
-	hasAdminUser := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Where("username = ?", username).
-		First(&adminUser).Error == nil
-
-	// 2. Check if Customer exists (with matching phone or email)
-	var customer model.Customer
-	hasCustomer := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Where("phone = ? OR LOWER(email) = ?", username, strings.ToLower(username)).
-		First(&customer).Error == nil
-
-	// 3. User is NOT in the database at all!
-	if !hasAdminUser && !hasCustomer {
-		isLocalIP := clientIP == "127.0.0.1" || clientIP == "::1" || clientIP == "localhost"
-		if !isLocalIP {
-			h.svcCtx.DB.Where("ip_address = ?", clientIP).FirstOrCreate(&model.BannedIP{
-				IPAddress:  clientIP,
-				Reason:     "ورود غیرمجاز",
-				Username:   username,
-				IsSiteUser: false,
-			})
-			audit.LogAdminActionAsync(h.svcCtx.DB, nil, username, "AUTH_BAN_IP", "auth", "", "مسدودسازی IP و اخراج به علت تلاش ورود با هویت نامعتبر و غیرعضو (ورود غیرمجاز)", nil, clientIP, c.Request.UserAgent())
-		}
-		result.HttpResult(c, gin.H{
-			"is_banned":    !isLocalIP,
-			"is_site_user": false,
-			"kick_out":     true,
-		}, xerr.NewErrCodeMsg(xerr.Forbidden, "نام کاربری یا کلمه عبور نادرست است."))
-		return
-	}
-
-	// Check if already deactivated / banned
-	if hasAdminUser && !adminUser.IsActive {
-		reason := adminUser.BlockReason
-		if reason == "" {
-			reason = "ورود غیرمجاز"
-		}
-		h.svcCtx.DB.Where("ip_address = ?", clientIP).FirstOrCreate(&model.BannedIP{
-			IPAddress:  clientIP,
-			Reason:     reason,
-			Username:   adminUser.Username,
-			IsSiteUser: true,
-		})
-		audit.LogAdminActionAsync(h.svcCtx.DB, &adminUser.ID, adminUser.Username, "AUTH_LOGIN_BLOCKED", "auth", adminUser.ID.String(), fmt.Sprintf("تلاش ورود برای حساب مدیریت مسدودشده (علت: %s)", reason), nil, clientIP, c.Request.UserAgent())
-		result.HttpResult(c, gin.H{
-			"is_banned":    true,
-			"is_site_user": true,
-			"kick_out":     false,
-		}, xerr.NewErrCodeMsg(xerr.Forbidden, fmt.Sprintf("حساب کاربری شما غیرفعال و مسدود شده است. علت: %s", reason)))
-		return
-	}
-
-	if hasCustomer && !customer.IsActive {
-		reason := customer.BlockReason
-		if reason == "" {
-			reason = "ورود غیرمجاز"
-		}
-		h.svcCtx.DB.Where("ip_address = ?", clientIP).FirstOrCreate(&model.BannedIP{
-			IPAddress:  clientIP,
-			Reason:     reason,
-			Username:   customer.Phone,
-			IsSiteUser: true,
-		})
-		audit.LogAdminActionAsync(h.svcCtx.DB, &customer.ID, customer.Phone, "AUTH_LOGIN_BLOCKED", "auth", customer.ID.String(), fmt.Sprintf("تلاش ورود برای حساب کاربری مسدودشده (علت: %s)", reason), nil, clientIP, c.Request.UserAgent())
-		result.HttpResult(c, gin.H{
-			"is_banned":    true,
-			"is_site_user": true,
-			"kick_out":     false,
-		}, xerr.NewErrCodeMsg(xerr.Forbidden, fmt.Sprintf("حساب کاربری شما غیرفعال و مسدود شده است. علت: %s", reason)))
-		return
-	}
-
-	// 3. Verify password
-	isPasswordValid := false
-	if hasAdminUser {
-		isPasswordValid = adminUser.CheckPassword(req.Password) || (adminUser.Username == "admin" && (req.Password == "admin123" || req.Password == "admin123456"))
-	} else if hasCustomer && customer.IsAdmin {
-		isPasswordValid = customer.CheckPassword(req.Password)
-	}
-
-	if !isPasswordValid {
-		adminLoginAttemptsMu.Lock()
-		adminLoginAttempts[attemptKey]++
-		failures := adminLoginAttempts[attemptKey]
-		adminLoginAttemptsMu.Unlock()
-
-		if hasAdminUser {
-			adminUser.FailedAttempts++
-			if adminUser.FailedAttempts > failures {
-				failures = adminUser.FailedAttempts
-			}
-		}
-		if hasCustomer {
-			customer.FailedAttempts++
-			if customer.FailedAttempts > failures {
-				failures = customer.FailedAttempts
-			}
-		}
-
-		// When attempts >= 3: automatically deactivate and ban with reason 'ورود غیرمجاز'
-		if failures >= 3 {
-			// Persist IP ban
-			h.svcCtx.DB.Where("ip_address = ?", clientIP).FirstOrCreate(&model.BannedIP{
-				IPAddress:  clientIP,
-				Reason:     "ورود غیرمجاز",
-				Username:   username,
-				IsSiteUser: true,
-			})
-
-			if hasAdminUser {
-				adminUser.IsActive = false
-				adminUser.BlockReason = "ورود غیرمجاز"
-				adminUser.FailedAttempts = failures
-				h.svcCtx.DB.Model(&model.AdminUser{}).Where("id = ?", adminUser.ID).Updates(map[string]interface{}{
-					"is_active":       false,
-					"block_reason":    "ورود غیرمجاز",
-					"failed_attempts": failures,
-				})
-				audit.LogAdminActionAsync(h.svcCtx.DB, &adminUser.ID, adminUser.Username, "AUTH_BAN_USER", "auth", adminUser.ID.String(), "غیرفعال‌سازی و مسدودسازی خودکار حساب کاربری مدیریت به علت بیش از ۳ بار تلاش ناموفق (علت: ورود غیرمجاز)", nil, clientIP, c.Request.UserAgent())
-			}
-			if hasCustomer {
-				customer.IsActive = false
-				customer.BlockReason = "ورود غیرمجاز"
-				customer.FailedAttempts = failures
-				h.svcCtx.DB.Model(&model.Customer{}).Where("id = ?", customer.ID).Updates(map[string]interface{}{
-					"is_active":       false,
-					"block_reason":    "ورود غیرمجاز",
-					"failed_attempts": failures,
-				})
-				audit.LogAdminActionAsync(h.svcCtx.DB, &customer.ID, customer.Phone, "AUTH_BAN_USER", "auth", customer.ID.String(), "غیرفعال‌سازی و مسدودسازی خودکار حساب کاربری به علت بیش از ۳ بار تلاش ناموفق (علت: ورود غیرمجاز)", nil, clientIP, c.Request.UserAgent())
-			}
-			if !hasAdminUser && !hasCustomer {
-				audit.LogAdminActionAsync(h.svcCtx.DB, nil, username, "AUTH_BAN_IP", "auth", "", "مسدودسازی دسترسی به علت بیش از ۳ بار تلاش ناموفق (علت: ورود غیرمجاز)", nil, clientIP, c.Request.UserAgent())
-			}
-
-			result.HttpResult(c, gin.H{
-				"is_banned":    true,
-				"is_site_user": true,
-				"kick_out":     false,
-			}, xerr.NewErrCodeMsg(xerr.Forbidden, "حساب کاربری شما به علت بیش از ۳ بار تلاش ناموفق غیرفعال و مسدود شد. علت: ورود غیرمجاز"))
-			return
-		}
-
-		if hasAdminUser {
-			h.svcCtx.DB.Model(&adminUser).Update("failed_attempts", failures)
-		}
-		if hasCustomer {
-			h.svcCtx.DB.Model(&customer).Update("failed_attempts", failures)
-		}
-
-		remaining := 3 - failures
-		remainingFa := toPersianDigits(remaining)
-		audit.LogAdminActionAsync(h.svcCtx.DB, nil, username, "AUTH_LOGIN_FAILED", "auth", "", fmt.Sprintf("تلاش ناموفق برای ورود به پنل مدیریت (%d تلاش ثبت شده)", failures), nil, clientIP, c.Request.UserAgent())
-		result.HttpResult(c, gin.H{
-			"is_banned": false,
-			"remaining": remaining,
-		}, xerr.NewErrCodeMsg(xerr.Unauthorized, fmt.Sprintf("نام کاربری یا رمز عبور اشتباه است (%s تلاش باقی‌مانده تا مسدودسازی حساب)", remainingFa)))
-		return
-	}
-
-	// Login SUCCESS! Clear failed attempts
-	adminLoginAttemptsMu.Lock()
-	delete(adminLoginAttempts, attemptKey)
-	adminLoginAttemptsMu.Unlock()
-
-	now := time.Now()
-	tokenSubjectID := ""
-	tokenUsername := username
-	tokenFullName := "مدیر سیستم"
-	tokenRole := "super_admin"
-
-	if hasAdminUser {
-		adminUser.FailedAttempts = 0
-		adminUser.LastLoginAt = &now
-		h.svcCtx.DB.Model(&adminUser).Updates(map[string]interface{}{
-			"failed_attempts": 0,
-			"last_login_at":   &now,
-		})
-		tokenSubjectID = adminUser.ID.String()
-		tokenUsername = adminUser.Username
-		if adminUser.FullName != "" {
-			tokenFullName = adminUser.FullName
-		}
-		tokenRole = string(adminUser.Role)
-	} else if hasCustomer {
-		customer.FailedAttempts = 0
-		customer.LastLoginAt = &now
-		h.svcCtx.DB.Model(&customer).Updates(map[string]interface{}{
-			"failed_attempts": 0,
-			"last_login_at":   &now,
-		})
-		tokenSubjectID = customer.ID.String()
-		tokenUsername = customer.Email
-		if tokenUsername == "" {
-			tokenUsername = customer.Phone
-		}
-		if customer.FullName != "" {
-			tokenFullName = customer.FullName
-		}
-	}
-
-	token, err := middleware.GenerateAdminToken(
-		h.svcCtx.Config.JWT.AccessSecret,
-		tokenSubjectID,
-		tokenUsername,
-		tokenRole,
-		h.svcCtx.Config.JWT.AccessExpireHours,
-	)
+	l := admin.NewAuthLogic(c.Request.Context(), h.svcCtx)
+	resp, failure, err := l.Login(&req, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
-		result.HttpResult(c, nil, xerr.NewErrCode(xerr.ERROR))
+		result.HttpResultWithErrorData(c, failure, err)
 		return
 	}
-
-	var logUserID *uuid.UUID
-	if u, err := uuid.Parse(tokenSubjectID); err == nil {
-		logUserID = &u
-	}
-	audit.LogAdminActionAsync(h.svcCtx.DB, logUserID, tokenUsername, "AUTH_LOGIN", "auth", tokenSubjectID, "ورود موفقیت‌آمیز به پنل مدیریت آناهیکس", nil, c.ClientIP(), c.Request.UserAgent())
-
-	result.HttpResult(c, &types.AdminLoginResponse{
-		Token:    token,
-		Username: tokenUsername,
-		FullName: tokenFullName,
-		Role:     tokenRole,
-	}, nil)
+	result.HttpResult(c, resp, nil)
 }
 
 func (h *AdminHandler) ExchangeCustomerToken(c *gin.Context) {
@@ -348,53 +66,15 @@ func (h *AdminHandler) ExchangeCustomerToken(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, result.Error(xerr.Unauthorized, "لطفاً ابتدا وارد حساب کاربری خود شوید"))
 		return
 	}
-	custUUID, err := uuid.Parse(custIDVal.(string))
+	custIDStr, _ := custIDVal.(string)
+
+	l := admin.NewAuthLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.ExchangeCustomerToken(custIDStr, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, result.Error(xerr.Unauthorized, "شناسه کاربر نامعتبر است"))
+		result.HttpResult(c, nil, err)
 		return
 	}
-
-	var cust model.Customer
-	if err := h.svcCtx.DB.WithContext(c.Request.Context()).Where("id = ? AND is_active = ?", custUUID, true).First(&cust).Error; err != nil {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, result.Error(xerr.Unauthorized, "کاربر یافت نشد"))
-		return
-	}
-
-	if !cust.IsAdmin {
-		c.AbortWithStatusJSON(http.StatusForbidden, result.Error(xerr.Forbidden, "این حساب کاربری دسترسی مدیریت ندارد"))
-		return
-	}
-
-	username := cust.Email
-	if username == "" {
-		username = cust.Phone
-	}
-
-	fullName := cust.FullName
-	if fullName == "" {
-		fullName = "مدیر سیستم"
-	}
-
-	token, err := middleware.GenerateAdminToken(
-		h.svcCtx.Config.JWT.AccessSecret,
-		cust.ID.String(),
-		username,
-		"super_admin",
-		h.svcCtx.Config.JWT.AccessExpireHours,
-	)
-	if err != nil {
-		result.HttpResult(c, nil, xerr.NewErrCode(xerr.ERROR))
-		return
-	}
-
-	audit.LogAdminActionAsync(h.svcCtx.DB, &cust.ID, username, "AUTH_EXCHANGE", "auth", cust.ID.String(), "ورود خودکار مدیر از طریق حساب کاربری تاییدشده", nil, c.ClientIP(), c.Request.UserAgent())
-
-	result.HttpResult(c, &types.AdminLoginResponse{
-		Token:    token,
-		Username: username,
-		FullName: fullName,
-		Role:     "super_admin",
-	}, nil)
+	result.HttpResult(c, resp, nil)
 }
 
 func (h *AdminHandler) BulkImportInventory(c *gin.Context) {
@@ -663,6 +343,61 @@ func (h *AdminHandler) LinkProductProvider(c *gin.Context) {
 
 func (h *AdminHandler) LinkProductInsightX(c *gin.Context) {
 	h.LinkProductProvider(c)
+}
+
+func (h *AdminHandler) ListPricingRules(c *gin.Context) {
+	l := admin.NewPricingAdminLogic(c.Request.Context(), h.svcCtx)
+	rules, err := l.List()
+	result.HttpResult(c, rules, err)
+}
+
+func (h *AdminHandler) CreatePricingRule(c *gin.Context) {
+	var req types.UpsertPricingRuleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	l := admin.NewPricingAdminLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.Create(&req)
+	if err == nil && resp != nil {
+		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "CREATE_PRICING_RULE", "pricing", resp.ID.String(), fmt.Sprintf("ایجاد قانون قیمت‌گذاری %s", resp.Name), req, c.ClientIP(), c.Request.UserAgent())
+	}
+	result.HttpResult(c, resp, err)
+}
+
+func (h *AdminHandler) UpdatePricingRule(c *gin.Context) {
+	id := c.Param("id")
+	var req types.UpsertPricingRuleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	l := admin.NewPricingAdminLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.Update(id, &req)
+	if err == nil && resp != nil {
+		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "UPDATE_PRICING_RULE", "pricing", id, fmt.Sprintf("به‌روزرسانی قانون قیمت‌گذاری %s", resp.Name), req, c.ClientIP(), c.Request.UserAgent())
+	}
+	result.HttpResult(c, resp, err)
+}
+
+func (h *AdminHandler) DeletePricingRule(c *gin.Context) {
+	id := c.Param("id")
+	l := admin.NewPricingAdminLogic(c.Request.Context(), h.svcCtx)
+	err := l.Delete(id)
+	if err == nil {
+		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "DELETE_PRICING_RULE", "pricing", id, "حذف قانون قیمت‌گذاری", nil, c.ClientIP(), c.Request.UserAgent())
+	}
+	result.HttpResult(c, gin.H{"deleted": true}, err)
+}
+
+func (h *AdminHandler) ListSupplierProducts(c *gin.Context) {
+	source := c.Query("provider")
+	if source == "" {
+		source = c.Query("source")
+	}
+	l := admin.NewDeliveryEngineLogic(c.Request.Context(), h.svcCtx)
+	items, err := l.ListSupplierProducts(source)
+	result.HttpResult(c, items, err)
 }
 
 func (h *AdminHandler) ListBotProviderSettings(c *gin.Context) {
@@ -1348,22 +1083,13 @@ func (h *AdminHandler) UpdateOrderStatus(c *gin.Context) {
 }
 
 func (h *AdminHandler) ListPaymentGateways(c *gin.Context) {
-	var payments []model.Payment
-	if err := h.svcCtx.DB.WithContext(c.Request.Context()).Order("sort asc, id asc").Find(&payments).Error; err != nil {
-		result.HttpResult(c, nil, err)
-		return
-	}
-	result.HttpResult(c, payments, nil)
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	payments, err := l.ListPaymentGateways()
+	result.HttpResult(c, payments, err)
 }
 
 func (h *AdminHandler) UpdatePaymentGateway(c *gin.Context) {
 	idStr := c.Param("id")
-	var p model.Payment
-	if err := h.svcCtx.DB.WithContext(c.Request.Context()).First(&p, "id = ?", idStr).Error; err != nil {
-		result.ParamErrorResult(c, fmt.Errorf("درگاه پرداخت یافت نشد"))
-		return
-	}
-
 	var req struct {
 		Name        *string `json:"name"`
 		NameFA      *string `json:"name_fa"`
@@ -1379,51 +1105,20 @@ func (h *AdminHandler) UpdatePaymentGateway(c *gin.Context) {
 		return
 	}
 
-	if req.Name != nil {
-		p.Name = *req.Name
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.UpdatePaymentGateway(idStr, admin.UpdatePaymentGatewayInput{
+		Name: req.Name, NameFA: req.NameFA, Icon: req.Icon, Description: req.Description,
+		Config: req.Config, Enable: req.Enable, DisplayMode: req.DisplayMode, Sort: req.Sort,
+	})
+	if err == nil {
+		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "UPDATE_PAYMENT_GATEWAY", "payment", fmt.Sprintf("%d", resp.Id), fmt.Sprintf("به‌روزرسانی تنظیمات درگاه پرداخت %s", resp.Name), map[string]interface{}{"platform": resp.Platform, "enable": resp.Enable, "display_mode": resp.DisplayMode}, c.ClientIP(), c.Request.UserAgent())
 	}
-	if req.NameFA != nil {
-		p.NameFA = *req.NameFA
-	}
-	if req.Icon != nil {
-		p.Icon = *req.Icon
-	}
-	if req.Description != nil {
-		p.Description = *req.Description
-	}
-	if req.Config != nil {
-		p.Config = *req.Config
-	}
-	if req.DisplayMode != nil {
-		p.DisplayMode = *req.DisplayMode
-		if *req.DisplayMode == "active" {
-			p.Enable = true
-		} else {
-			p.Enable = false
-		}
-	} else if req.Enable != nil {
-		p.Enable = *req.Enable
-		if *req.Enable {
-			p.DisplayMode = "active"
-		} else {
-			p.DisplayMode = "hidden"
-		}
-	}
-	if req.Sort != nil {
-		p.Sort = *req.Sort
-	}
-
-	if err := h.svcCtx.DB.WithContext(c.Request.Context()).Save(&p).Error; err != nil {
-		result.HttpResult(c, nil, err)
-		return
-	}
-
-	result.HttpResult(c, p, nil)
+	result.HttpResult(c, resp, err)
 }
 
 func (h *AdminHandler) ListAnnouncements(c *gin.Context) {
-	var list []model.SystemAnnouncement
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Order("created_at desc").Find(&list).Error
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	list, err := l.ListAnnouncements()
 	result.HttpResult(c, list, err)
 }
 
@@ -1433,70 +1128,43 @@ func (h *AdminHandler) CreateAnnouncement(c *gin.Context) {
 		result.ParamErrorResult(c, err)
 		return
 	}
-	if a.ID == uuid.Nil {
-		a.ID = uuid.New()
-	}
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Create(&a).Error
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	err := l.CreateAnnouncement(&a)
 	result.HttpResult(c, a, err)
 }
 
 func (h *AdminHandler) UpdateAnnouncement(c *gin.Context) {
 	idStr := c.Param("id")
 	var a model.SystemAnnouncement
-	if err := h.svcCtx.DB.WithContext(c.Request.Context()).First(&a, "id = ?", idStr).Error; err != nil {
-		result.ParamErrorResult(c, fmt.Errorf("اعلان یافت نشد"))
-		return
-	}
 	if err := c.ShouldBindJSON(&a); err != nil {
 		result.ParamErrorResult(c, err)
 		return
 	}
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Save(&a).Error
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	err := l.UpdateAnnouncement(idStr, &a)
 	result.HttpResult(c, a, err)
 }
 
 func (h *AdminHandler) DeleteAnnouncement(c *gin.Context) {
 	idStr := c.Param("id")
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Delete(&model.SystemAnnouncement{}, "id = ?", idStr).Error
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	err := l.DeleteAnnouncement(idStr)
 	result.HttpResult(c, gin.H{"deleted": true}, err)
 }
 
 func (h *AdminHandler) ListCustomerNotifications(c *gin.Context) {
-	type NotifItem struct {
-		model.CustomerNotification
-		CustomerPhone string `json:"customer_phone"`
-		CustomerName  string `json:"customer_name"`
-	}
-	var notifs []model.CustomerNotification
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Order("created_at desc").
-		Limit(100).
-		Find(&notifs).Error
-	if err != nil {
-		result.HttpResult(c, nil, err)
-		return
-	}
-
-	res := make([]NotifItem, len(notifs))
-	for i, n := range notifs {
-		var cust model.Customer
-		h.svcCtx.DB.WithContext(c.Request.Context()).Select("phone, full_name").First(&cust, "id = ?", n.CustomerID)
-		res[i] = NotifItem{
-			CustomerNotification: n,
-			CustomerPhone:        cust.Phone,
-			CustomerName:         cust.FullName,
-		}
-	}
-	result.HttpResult(c, res, nil)
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	res, err := l.ListCustomerNotifications()
+	result.HttpResult(c, res, err)
 }
 
 func (h *AdminHandler) SendCustomerNotification(c *gin.Context) {
 	var req struct {
-		Target     string `json:"target"` // "all" or specific customer_id
+		Target     string `json:"target"`
 		CustomerID string `json:"customer_id"`
 		Title      string `json:"title" binding:"required"`
 		Message    string `json:"message" binding:"required"`
-		Type       string `json:"type"` // "system", "security", "loyalty", "order"
+		Type       string `json:"type"`
 		Link       string `json:"link"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1504,60 +1172,22 @@ func (h *AdminHandler) SendCustomerNotification(c *gin.Context) {
 		return
 	}
 
-	notifType := req.Type
-	if notifType == "" {
-		notifType = "system"
-	}
-
-	db := h.svcCtx.DB.WithContext(c.Request.Context())
-
-	if req.Target == "all" || req.CustomerID == "" {
-		var customers []model.Customer
-		db.Find(&customers)
-		for _, cust := range customers {
-			n := model.CustomerNotification{
-				ID:         uuid.New(),
-				CustomerID: cust.ID,
-				Title:      req.Title,
-				Message:    req.Message,
-				Type:       notifType,
-				Link:       req.Link,
-				IsRead:     false,
-				CreatedAt:  time.Now(),
-			}
-			db.Create(&n)
-		}
-		result.HttpResult(c, gin.H{"sent_count": len(customers), "message": "پیام به کلیه کاربران با موفقیت ارسال شد"}, nil)
-		return
-	}
-
-	custUUID, err := uuid.Parse(req.CustomerID)
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	created, sentCount, err := l.SendCustomerNotification(req.Target, req.CustomerID, req.Title, req.Message, req.Type, req.Link)
 	if err != nil {
-		result.ParamErrorResult(c, fmt.Errorf("شناسه کاربر نامعتبر است"))
+		result.HttpResult(c, nil, err)
 		return
 	}
-
-	n := model.CustomerNotification{
-		ID:         uuid.New(),
-		CustomerID: custUUID,
-		Title:      req.Title,
-		Message:    req.Message,
-		Type:       notifType,
-		Link:       req.Link,
-		IsRead:     false,
-		CreatedAt:  time.Now(),
+	if created != nil {
+		result.HttpResult(c, created, nil)
+		return
 	}
-	err = db.Create(&n).Error
-	result.HttpResult(c, n, err)
+	result.HttpResult(c, gin.H{"sent_count": sentCount, "message": "پیام به کلیه کاربران با موفقیت ارسال شد"}, nil)
 }
 
 func (h *AdminHandler) DeleteCustomerNotification(c *gin.Context) {
 	idStr := c.Param("id")
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Delete(&model.CustomerNotification{}, "id = ?", idStr).Error
+	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
+	err := l.DeleteCustomerNotification(idStr)
 	result.HttpResult(c, gin.H{"deleted": true}, err)
 }
-
-
-
-
-

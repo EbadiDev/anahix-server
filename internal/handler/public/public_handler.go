@@ -1,15 +1,14 @@
 package public
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/EbadiDev/anahix-server/internal/logic/public"
-	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/result"
@@ -28,8 +27,10 @@ func NewPublicHandler(svcCtx *svc.ServiceContext) *PublicHandler {
 
 func (h *PublicHandler) ListProducts(c *gin.Context) {
 	q := c.Query("search")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "500"))
 	l := public.NewCatalogLogic(c.Request.Context(), h.svcCtx)
-	resp, err := l.ListProducts(q)
+	resp, err := l.ListProducts(q, page, pageSize)
 	result.HttpResult(c, resp, err)
 }
 
@@ -86,20 +87,153 @@ func (h *PublicHandler) CheckCartStock(c *gin.Context) {
 
 func (h *PublicHandler) VerifyPayPingCallback(c *gin.Context) {
 	var req types.PayPingCallbackRequest
-	_ = c.ShouldBindQuery(&req)
-	_ = c.ShouldBind(&req)
 
-	if req.Code == "" {
-		req.Code = c.Query("code")
+	// Params we place on PayPing's ReturnUrl (query is preserved on POST too)
+	req.ClientRefID = c.Query("order_no")
+	req.Token = c.Query("token")
+
+	type payPingReturnData struct {
+		ClientRefId   string `json:"clientRefId"`
+		PaymentCode   string `json:"paymentCode"`
+		PaymentRefId  int64  `json:"paymentRefId"`
+		Amount        int64  `json:"amount"`
+		GatewayAmount int64  `json:"gatewayAmount"`
+		CardNumber    string `json:"cardNumber"`
+		CardHashPan   string `json:"cardHashPan"`
 	}
-	if req.RefID == "" {
-		req.RefID = c.Query("refid")
+	type payPingReturnBody struct {
+		Status    int               `json:"status"`
+		ErrorCode int               `json:"errorCode"`
+		Data      payPingReturnData `json:"data"`
+	}
+
+	applyData := func(status int, errorCode int, data payPingReturnData) {
+		if status != 0 || strings.TrimSpace(c.Query("status")) != "" {
+			req.Status = strconv.Itoa(status)
+		}
+		req.ErrorCode = errorCode
+		if data.ClientRefId != "" {
+			req.ClientRefID = data.ClientRefId
+		}
+		if data.PaymentCode != "" {
+			req.PaymentCode = data.PaymentCode
+			req.Code = data.PaymentCode
+		}
+		if data.PaymentRefId > 0 {
+			req.PaymentRefID = data.PaymentRefId
+			req.RefID = strconv.FormatInt(data.PaymentRefId, 10)
+		}
+		if data.Amount > 0 {
+			req.Amount = data.Amount
+		}
+		if data.CardNumber != "" {
+			req.CardNumber = data.CardNumber
+		}
+		if data.CardHashPan != "" {
+			req.CardHashPan = data.CardHashPan
+		}
+	}
+
+	if c.Request.Method == http.MethodPost {
+		contentType := strings.ToLower(c.ContentType())
+		if strings.Contains(contentType, "application/json") {
+			var body payPingReturnBody
+			if err := c.ShouldBindJSON(&body); err == nil {
+				applyData(body.Status, body.ErrorCode, body.Data)
+				if body.Status == 0 {
+					req.Status = "0"
+				}
+			}
+		} else {
+			// Actual PayPing behavior: form-urlencoded with status/errorCode and JSON data field
+			statusStr := c.PostForm("status")
+			status, _ := strconv.Atoi(statusStr)
+			errorCode, _ := strconv.Atoi(c.PostForm("errorCode"))
+			var data payPingReturnData
+			if dataStr := c.PostForm("data"); dataStr != "" {
+				_ = json.Unmarshal([]byte(dataStr), &data)
+			}
+			// Some variants send flat form fields instead of nested data
+			if data.ClientRefId == "" {
+				data.ClientRefId = c.PostForm("clientRefId")
+			}
+			if data.PaymentCode == "" {
+				data.PaymentCode = c.PostForm("paymentCode")
+			}
+			if data.PaymentRefId == 0 {
+				data.PaymentRefId, _ = strconv.ParseInt(c.PostForm("paymentRefId"), 10, 64)
+			}
+			if data.Amount == 0 {
+				data.Amount, _ = strconv.ParseInt(c.PostForm("amount"), 10, 64)
+			}
+			if data.CardNumber == "" {
+				data.CardNumber = c.PostForm("cardNumber")
+			}
+			if data.CardHashPan == "" {
+				data.CardHashPan = c.PostForm("cardHashPan")
+			}
+			if statusStr != "" {
+				req.Status = statusStr
+			} else if data.PaymentRefId > 0 || data.PaymentCode != "" {
+				req.Status = "1"
+			}
+			applyData(status, errorCode, data)
+			if statusStr != "" {
+				req.Status = statusStr
+			}
+		}
+	} else {
+		// GET callback (v3 camelCase query params or legacy flat params)
+		statusStr := c.Query("status")
+		if statusStr != "" {
+			req.Status = statusStr
+		}
+		data := payPingReturnData{
+			ClientRefId: firstNonEmpty(c.Query("clientRefId"), c.Query("clientrefid")),
+			PaymentCode: firstNonEmpty(c.Query("paymentCode"), c.Query("code")),
+			CardNumber:  firstNonEmpty(c.Query("cardNumber"), c.Query("cardnumber")),
+			CardHashPan: firstNonEmpty(c.Query("cardHashPan"), c.Query("cardhashpan")),
+		}
+		detailStr := firstNonEmpty(c.Query("paymentRefId"), c.Query("refid"))
+		if detailStr != "" {
+			data.PaymentRefId, _ = strconv.ParseInt(detailStr, 10, 64)
+		}
+		if amtStr := c.Query("amount"); amtStr != "" {
+			data.Amount, _ = strconv.ParseInt(amtStr, 10, 64)
+		}
+		applyData(0, 0, data)
+		if statusStr != "" {
+			req.Status = statusStr
+		}
 	}
 	if req.ClientRefID == "" {
 		req.ClientRefID = c.Query("clientrefid")
 	}
-	if req.ClientRefID == "" {
-		req.ClientRefID = c.Query("order_no")
+	if req.PaymentCode == "" {
+		req.PaymentCode = c.Query("paymentCode")
+	}
+	if req.PaymentCode == "" {
+		req.PaymentCode = c.Query("code")
+	}
+	if req.Code == "" {
+		req.Code = req.PaymentCode
+	}
+	if req.PaymentRefID == 0 {
+		refStr := firstNonEmpty(c.Query("paymentRefId"), c.Query("refid"))
+		if refStr != "" {
+			req.PaymentRefID, _ = strconv.ParseInt(refStr, 10, 64)
+		}
+	}
+	if req.RefID == "" && req.PaymentRefID > 0 {
+		req.RefID = strconv.FormatInt(req.PaymentRefID, 10)
+	}
+	if req.Amount == 0 {
+		if amtStr := c.Query("amount"); amtStr != "" {
+			req.Amount, _ = strconv.ParseInt(amtStr, 10, 64)
+		}
+	}
+	if req.Token == "" {
+		req.Token = c.Query("token")
 	}
 
 	l := public.NewOrderLogic(c.Request.Context(), h.svcCtx)
@@ -183,10 +317,24 @@ func (h *PublicHandler) ListPublicCoupons(c *gin.Context) {
 	result.HttpResult(c, resp, err)
 }
 
+func (h *PublicHandler) customerPhoneFromAuth(c *gin.Context) (string, bool) {
+	customerID := c.GetString("customer_id")
+	if customerID == "" {
+		result.ParamErrorResult(c, xerr.NewErrMsg("احراز هویت الزامی است"))
+		return "", false
+	}
+	phone, err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).CustomerPhoneByID(customerID)
+	if err != nil {
+		result.ParamErrorResult(c, err)
+		return "", false
+	}
+	return phone, true
+}
+
 func (h *PublicHandler) GetReferralStats(c *gin.Context) {
-	phone := c.GetString("phone")
-	if phone == "" {
-		phone = c.Query("phone")
+	phone, ok := h.customerPhoneFromAuth(c)
+	if !ok {
+		return
 	}
 
 	l := public.NewReferralLogic(c.Request.Context(), h.svcCtx)
@@ -195,9 +343,8 @@ func (h *PublicHandler) GetReferralStats(c *gin.Context) {
 }
 
 func (h *PublicHandler) TransferReferralCommission(c *gin.Context) {
-	phone := c.GetString("phone")
-	if phone == "" {
-		result.ParamErrorResult(c, xerr.NewErrMsg("احراز هویت الزامی است"))
+	phone, ok := h.customerPhoneFromAuth(c)
+	if !ok {
 		return
 	}
 
@@ -207,13 +354,8 @@ func (h *PublicHandler) TransferReferralCommission(c *gin.Context) {
 }
 
 func (h *PublicHandler) GetWalletLedger(c *gin.Context) {
-	phone := c.GetString("phone")
-	if phone == "" {
-		phone = c.Query("phone")
-	}
-
-	if phone == "" {
-		result.ParamErrorResult(c, xerr.NewErrMsg("شماره همراه معتبر نیست"))
+	phone, ok := h.customerPhoneFromAuth(c)
+	if !ok {
 		return
 	}
 
@@ -360,22 +502,12 @@ func (h *PublicHandler) UpdateOrderBuyerInvoice(c *gin.Context) {
 }
 
 func (h *PublicHandler) ListStoreCategories(c *gin.Context) {
-	var categories []model.StoreCategory
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Preload("Children").
-		Where("parent_id IS NULL AND is_active = ?", true).
-		Order("sort_order asc, created_at asc").
-		Find(&categories).Error
+	categories, err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).ListStoreCategories()
 	result.HttpResult(c, categories, err)
 }
 
 func (h *PublicHandler) ListAnnouncements(c *gin.Context) {
-	now := time.Now()
-	var list []model.SystemAnnouncement
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).
-		Where("is_active = ? AND (expires_at IS NULL OR expires_at > ?)", true, now).
-		Order("created_at desc").
-		Find(&list).Error
+	list, err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).ListAnnouncements()
 	result.HttpResult(c, list, err)
 }
 
@@ -389,25 +521,20 @@ func (h *PublicHandler) CreateStockAlert(c *gin.Context) {
 		result.ParamErrorResult(c, err)
 		return
 	}
-	alert := model.StockAlert{
-		ID:        uuid.New(),
-		ProductID: req.ProductID,
-		Mobile:    req.Mobile,
-		Email:     req.Email,
-		Notified:  false,
+	err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).CreateStockAlert(req.ProductID, req.Mobile, req.Email)
+	if err != nil {
+		result.HttpResult(c, nil, err)
+		return
 	}
-	err := h.svcCtx.DB.WithContext(c.Request.Context()).Create(&alert).Error
-	result.HttpResult(c, gin.H{"success": true, "message": "درخواست اطلاع‌رسانی با موفقیت ثبت شد."}, err)
+	result.HttpResult(c, gin.H{"success": true, "message": "درخواست اطلاع‌رسانی با موفقیت ثبت شد."}, nil)
 }
 
 func (h *PublicHandler) ToggleFavorite(c *gin.Context) {
-	cidStr := c.GetString("customer_id")
-	custID, err := uuid.Parse(cidStr)
+	custID, err := uuid.Parse(c.GetString("customer_id"))
 	if err != nil {
 		result.ParamErrorResult(c, fmt.Errorf("کاربر احراز هویت نشده است"))
 		return
 	}
-
 	var req struct {
 		TargetType string `json:"target_type" binding:"required"`
 		TargetID   string `json:"target_id" binding:"required"`
@@ -417,41 +544,33 @@ func (h *PublicHandler) ToggleFavorite(c *gin.Context) {
 		result.ParamErrorResult(c, err)
 		return
 	}
-
-	var existing model.UserFavorite
-	db := h.svcCtx.DB.WithContext(c.Request.Context())
-	findErr := db.Where("customer_id = ? AND target_type = ? AND target_id = ?", custID, req.TargetType, req.TargetID).First(&existing).Error
-	if findErr == nil {
-		// Already favorited, remove it
-		db.Delete(&existing)
-		result.HttpResult(c, gin.H{"is_favorite": false, "message": "از نشان‌شده‌ها حذف شد"}, nil)
+	isFav, err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).ToggleFavorite(custID, req.TargetType, req.TargetID, req.Title)
+	if err != nil {
+		result.HttpResult(c, nil, err)
 		return
 	}
-
-	// Add new favorite
-	fav := model.UserFavorite{
-		ID:         uuid.New(),
-		CustomerID: custID,
-		TargetType: req.TargetType,
-		TargetID:   req.TargetID,
-		Title:      req.Title,
+	msg := "به نشان‌شده‌ها اضافه شد"
+	if !isFav {
+		msg = "از نشان‌شده‌ها حذف شد"
 	}
-	createErr := db.Create(&fav).Error
-	result.HttpResult(c, gin.H{"is_favorite": true, "message": "به نشان‌شده‌ها اضافه شد"}, createErr)
+	result.HttpResult(c, gin.H{"is_favorite": isFav, "message": msg}, nil)
 }
 
 func (h *PublicHandler) ListFavorites(c *gin.Context) {
-	cidStr := c.GetString("customer_id")
-	custID, err := uuid.Parse(cidStr)
+	custID, err := uuid.Parse(c.GetString("customer_id"))
 	if err != nil {
 		result.ParamErrorResult(c, fmt.Errorf("کاربر احراز هویت نشده است"))
 		return
 	}
-
-	var list []model.UserFavorite
-	db := h.svcCtx.DB.WithContext(c.Request.Context())
-	err = db.Where("customer_id = ? AND target_type IN ('article', 'guide')", custID).Order("created_at desc").Find(&list).Error
+	list, err := public.NewSiteLogic(c.Request.Context(), h.svcCtx).ListFavorites(custID)
 	result.HttpResult(c, list, err)
 }
 
-
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

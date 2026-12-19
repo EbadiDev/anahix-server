@@ -2,6 +2,8 @@ package public
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
@@ -31,8 +33,20 @@ func (l *PaymentLogic) ListPaymentMethods() ([]types.PaymentMethodItem, error) {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
 
-	result := make([]types.PaymentMethodItem, len(payments))
-	for i, p := range payments {
+	result := make([]types.PaymentMethodItem, 0, len(payments))
+	for _, p := range payments {
+		// Only implemented storefront payment methods are exposed.
+		switch p.Platform {
+		case model.PlatformBalance:
+			// always supported (wallet)
+		case model.PlatformPayPing:
+			if !payPingConfigured(p.Config) {
+				continue
+			}
+		default:
+			// ZarinPal/CardToCard/Crypto are not implemented yet; never show broken methods.
+			continue
+		}
 		mode := p.DisplayMode
 		if mode == "" {
 			if p.Enable {
@@ -41,7 +55,7 @@ func (l *PaymentLogic) ListPaymentMethods() ([]types.PaymentMethodItem, error) {
 				mode = "hidden"
 			}
 		}
-		result[i] = types.PaymentMethodItem{
+		result = append(result, types.PaymentMethodItem{
 			ID:          p.Id,
 			Name:        p.Name,
 			NameFA:      p.NameFA,
@@ -50,8 +64,17 @@ func (l *PaymentLogic) ListPaymentMethods() ([]types.PaymentMethodItem, error) {
 			Description: p.Description,
 			Enable:      mode == "active",
 			DisplayMode: mode,
-		}
+		})
 	}
 
 	return result, nil
+}
+
+func payPingConfigured(configJSON string) bool {
+	var cfg map[string]interface{}
+	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
+		return false
+	}
+	token, _ := cfg["token"].(string)
+	return strings.TrimSpace(token) != ""
 }

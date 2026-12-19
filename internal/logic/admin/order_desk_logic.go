@@ -1,20 +1,23 @@
 package admin
 
 import (
- "context"
- "fmt"
- "strconv"
- "strings"
- "time"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
 
- "github.com/EbadiDev/anahix-server/internal/logic/loyalty"
- "github.com/EbadiDev/anahix-server/internal/logic/notification"
- "github.com/EbadiDev/anahix-server/internal/logic/provider/fulfillment"
- "github.com/EbadiDev/anahix-server/internal/model"
+	"github.com/EbadiDev/anahix-server/internal/logic/loyalty"
+	"github.com/EbadiDev/anahix-server/internal/logic/notification"
+	"github.com/EbadiDev/anahix-server/internal/logic/pricing"
+	"github.com/EbadiDev/anahix-server/internal/logic/provider/fulfillment"
+	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type OrderDeskLogic struct {
@@ -222,7 +225,7 @@ func (l *OrderDeskLogic) CompleteOrder(orderIDStr string, req *types.CompleteOrd
 		order.OperatorNotes = req.OperatorNotes
 	}
 
-	// ZEROIZE / PURGE customer credentials for privacy guardrail
+	// Clear temporary customer credentials after completion
 	order.CustomerCredentialsEncrypted = ""
 
 	if err := l.svcCtx.DB.WithContext(l.ctx).Save(&order).Error; err != nil {
@@ -359,117 +362,210 @@ func (l *OrderDeskLogic) ListAllOrders(status string, deliveryType string, payme
 
 // UpdateOrderStatus modifies order status and optionally triggers automated wallet refunds
 func (l *OrderDeskLogic) UpdateOrderStatus(orderIDStr string, req *types.AdminUpdateOrderStatusRequest, adminUsername string) error {
-	var order model.Order
-	orderUUID, err := uuid.Parse(orderIDStr)
-	if err == nil {
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", orderUUID).First(&order).Error; err != nil {
-			return xerr.NewErrCode(xerr.OrderNotFound)
-		}
-	} else {
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("order_number = ?", orderIDStr).First(&order).Error; err != nil {
-			return xerr.NewErrCode(xerr.OrderNotFound)
-		}
+	validStatuses := map[model.OrderStatus]bool{
+		model.OrderPendingPayment:         true,
+		model.OrderPaid:                   true,
+		model.OrderInQueue:                true,
+		model.OrderProcessing:             true,
+		model.OrderAwaitingCustomerAction: true,
+		model.OrderCompleted:              true,
+		model.OrderCancelled:              true,
+		model.OrderRefunded:               true,
+		model.OrderExpired:                true,
 	}
-
-	oldStatus := order.Status
 	newStatus := req.Status
+	if !validStatuses[newStatus] {
+		return xerr.NewErrCodeMsg(xerr.OrderInvalidStatus, "وضعیت سفارش نامعتبر است")
+	}
+
 	now := time.Now()
+	var oldStatus model.OrderStatus
+	var orderID uuid.UUID
+	var orderNumber string
+	var orderTotal int64
+	var orderPhone string
+	var orderEmail string
+	var customerID *uuid.UUID
 
-	order.Status = newStatus
-	if req.OperatorNotes != "" {
-		order.OperatorNotes = req.OperatorNotes
-	}
+	txErr := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		var order model.Order
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		if orderUUID, err := uuid.Parse(orderIDStr); err == nil {
+			query = query.Where("id = ?", orderUUID)
+		} else {
+			query = query.Where("order_number = ?", orderIDStr)
+		}
+		if err := query.Preload("Items").First(&order).Error; err != nil {
+			return xerr.NewErrCode(xerr.OrderNotFound)
+		}
 
-	if newStatus == model.OrderCompleted {
-		order.CompletedAt = &now
-		order.CustomerCredentialsEncrypted = "" // Zeroize
-	} else if newStatus == model.OrderPaid && order.PaidAt == nil {
-		order.PaidAt = &now
-	}
+		oldStatus = order.Status
+		orderID = order.ID
+		orderNumber = order.OrderNumber
+		orderTotal = order.TotalAmountToman
+		orderPhone = order.CustomerPhone
+		orderEmail = order.CustomerEmail
+		customerID = order.CustomerID
 
-	// Auto-decrement manual stock when an unpaid order transitions to paid or completed
-	if (newStatus == model.OrderPaid || newStatus == model.OrderCompleted) &&
-		(oldStatus == model.OrderPendingPayment || oldStatus == "") {
-		var orderItems []model.OrderItem
-		_ = l.svcCtx.DB.WithContext(l.ctx).Where("order_id = ?", order.ID).Find(&orderItems).Error
-		for _, oi := range orderItems {
-			var p model.Product
-			if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", oi.ProductID).First(&p).Error; err == nil {
-				if p.StockMode == "manual" {
-					newStock := p.ManualStock - oi.Quantity
-					if newStock < 0 {
-						newStock = 0
+		if (newStatus == model.OrderCancelled || newStatus == model.OrderRefunded) &&
+			(oldStatus == model.OrderCancelled || oldStatus == model.OrderRefunded || oldStatus == model.OrderExpired) {
+			return xerr.NewErrCodeMsg(xerr.OrderInvalidStatus, "سفارش قبلاً لغو یا مسترد شده است")
+		}
+		if oldStatus == newStatus {
+			return nil
+		}
+
+		paidLike := func(s model.OrderStatus) bool {
+			switch s {
+			case model.OrderPaid, model.OrderInQueue, model.OrderProcessing, model.OrderAwaitingCustomerAction, model.OrderCompleted, model.OrderRefunded:
+				return true
+			}
+			return false
+		}
+
+		// Manual stock adjustments with row locks.
+		adjustStock := func(deltaFor func(current int) int) error {
+			for _, oi := range order.Items {
+				var prod model.Product
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", oi.ProductID).First(&prod).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						continue
 					}
-					_ = l.svcCtx.DB.WithContext(l.ctx).Model(&p).Update("manual_stock", newStock).Error
+					return err
+				}
+				if prod.StockMode != "manual" {
+					continue
+				}
+				next := deltaFor(prod.ManualStock)
+				if next < 0 {
+					next = 0
+				}
+				if err := tx.Model(&model.Product{}).Where("id = ?", prod.ID).UpdateColumn("manual_stock", next).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		// Decrement manual stock when unpaid order becomes paid/completed.
+		if (newStatus == model.OrderPaid || newStatus == model.OrderCompleted) &&
+			(oldStatus == model.OrderPendingPayment || oldStatus == "") {
+			if err := adjustStock(func(current int) int {
+				total := 0
+				for _, oi := range order.Items {
+					total += oi.Quantity
+				}
+				return current - total
+			}); err != nil {
+				return err
+			}
+		}
+
+		// Restore manual stock when a paid order is cancelled/refunded.
+		if (newStatus == model.OrderCancelled || newStatus == model.OrderRefunded) && paidLike(oldStatus) {
+			if err := adjustStock(func(current int) int {
+				total := 0
+				for _, oi := range order.Items {
+					total += oi.Quantity
+				}
+				return current + total
+			}); err != nil {
+				return err
+			}
+		}
+
+		// Release inventory reservations for cancelled/refunded/expired orders.
+		if newStatus == model.OrderCancelled || newStatus == model.OrderRefunded || newStatus == model.OrderExpired {
+			if err := tx.Model(&model.InventoryItem{}).
+				Where("reserved_order_id = ? AND status = ?", order.ID, model.InventoryReserved).
+				Updates(map[string]interface{}{
+					"status":            model.InventoryAvailable,
+					"reserved_order_id": nil,
+					"reserved_until":    nil,
+				}).Error; err != nil {
+				return err
+			}
+		}
+
+		// Optional wallet refund, strictly once and only for paid orders.
+		if req.RefundToWallet && (newStatus == model.OrderCancelled || newStatus == model.OrderRefunded) {
+			if !paidLike(oldStatus) {
+				return xerr.NewErrCodeMsg(xerr.OrderInvalidStatus, "امکان استرداد وجه سفارش پرداخت‌نشده وجود ندارد")
+			}
+			var customer model.Customer
+			foundCust := false
+			if order.CustomerID != nil {
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", *order.CustomerID).First(&customer).Error; err == nil {
+					foundCust = true
+				}
+			}
+			if !foundCust && order.CustomerPhone != "" {
+				if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("phone = ?", order.CustomerPhone).First(&customer).Error; err == nil {
+					foundCust = true
+				}
+			}
+			if !foundCust {
+				return xerr.NewErrCodeMsg(xerr.NotFound, "حساب کاربری برای استرداد وجه یافت نشد")
+			}
+
+			if order.TotalAmountToman > 0 {
+				if err := tx.Model(&model.Customer{}).Where("id = ?", customer.ID).
+					UpdateColumn("balance_toman", gorm.Expr("balance_toman + ?", order.TotalAmountToman)).Error; err != nil {
+					return err
+				}
+				refundTx := model.Transaction{
+					ID:                uuid.New(),
+					TransactionNumber: fmt.Sprintf("TX-REF-%d-%s", time.Now().UnixNano(), uuid.New().String()[:6]),
+					CustomerID:        &customer.ID,
+					OrderID:           &order.ID,
+					CustomerPhone:     customer.Phone,
+					CustomerEmail:     customer.Email,
+					AmountToman:       order.TotalAmountToman,
+					OrderType:         model.TxTypeRefund,
+					PaymentPlatform:   model.PlatformBalance,
+					Status:            model.TxStatusSuccess,
+					Description:       fmt.Sprintf("استرداد وجه سفارش %s به کیف پول توسط مدیر %s", order.OrderNumber, adminUsername),
+				}
+				if err := tx.Create(&refundTx).Error; err != nil {
+					return err
 				}
 			}
 		}
-	}
 
-	// Auto-restore manual stock when a previously paid order is cancelled or refunded
-	if (newStatus == model.OrderCancelled || newStatus == model.OrderRefunded) &&
-		(oldStatus == model.OrderPaid || oldStatus == model.OrderCompleted || oldStatus == model.OrderInQueue || oldStatus == model.OrderProcessing) {
-		var orderItems []model.OrderItem
-		_ = l.svcCtx.DB.WithContext(l.ctx).Where("order_id = ?", order.ID).Find(&orderItems).Error
-		for _, oi := range orderItems {
-			var p model.Product
-			if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", oi.ProductID).First(&p).Error; err == nil {
-				if p.StockMode == "manual" {
-					_ = l.svcCtx.DB.WithContext(l.ctx).Model(&p).Update("manual_stock", p.ManualStock+oi.Quantity).Error
-				}
-			}
+		updates := map[string]interface{}{
+			"status":     newStatus,
+			"updated_at": now,
 		}
-	}
-
-	// Refund to wallet handling if requested
-	if req.RefundToWallet && (newStatus == model.OrderCancelled || newStatus == model.OrderRefunded) {
-		var customer model.Customer
-		foundCust := false
-		if order.CustomerID != nil {
-			if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", *order.CustomerID).First(&customer).Error; err == nil {
-				foundCust = true
-			}
+		if req.OperatorNotes != "" {
+			updates["operator_notes"] = req.OperatorNotes
 		}
-		if !foundCust && order.CustomerPhone != "" {
-			if err := l.svcCtx.DB.WithContext(l.ctx).Where("phone = ?", order.CustomerPhone).First(&customer).Error; err == nil {
-				foundCust = true
-			}
+		if newStatus == model.OrderCompleted {
+			updates["completed_at"] = &now
+			updates["customer_credentials_encrypted"] = ""
+		} else if newStatus == model.OrderPaid && order.PaidAt == nil {
+			updates["paid_at"] = &now
 		}
-
-		if foundCust {
-			customer.BalanceToman += order.TotalAmountToman
-			_ = l.svcCtx.DB.WithContext(l.ctx).Save(&customer)
-
-			refundTx := model.Transaction{
-				ID:                uuid.New(),
-				TransactionNumber: fmt.Sprintf("TX-REF-%d-%s", time.Now().UnixNano(), uuid.New().String()[:6]),
-				CustomerID:        &customer.ID,
-				OrderID:           &order.ID,
-				CustomerPhone:     customer.Phone,
-				CustomerEmail:     customer.Email,
-				AmountToman:       order.TotalAmountToman,
-				OrderType:         model.TxTypeRefund,
-				PaymentPlatform:   model.PlatformBalance,
-				Status:            model.TxStatusSuccess,
-				Description:       fmt.Sprintf("استرداد وجه سفارش %s به کیف پول توسط مدیر %s", order.OrderNumber, adminUsername),
-			}
-			_ = l.svcCtx.DB.WithContext(l.ctx).Create(&refundTx)
+		if err := tx.Model(&model.Order{}).Where("id = ?", order.ID).Updates(updates).Error; err != nil {
+			return err
 		}
-	}
-
-	if err := l.svcCtx.DB.WithContext(l.ctx).Save(&order).Error; err != nil {
-		return xerr.NewErrCode(xerr.DatabaseError)
+		return nil
+	})
+	if txErr != nil {
+		return txErr
 	}
 
 	auditLog := model.AdminActionLog{
 		AdminUsername: adminUsername,
 		Action:        "update_order_status",
 		Resource:      "order",
-		ResourceID:    order.ID.String(),
-		Description:   fmt.Sprintf("تغییر وضعیت سفارش %s از %s به %s توسط مدیر %s (استرداد به کیف: %v)", order.OrderNumber, oldStatus, newStatus, adminUsername, req.RefundToWallet),
+		ResourceID:    orderID.String(),
+		Description:   fmt.Sprintf("تغییر وضعیت سفارش %s از %s به %s توسط مدیر %s (استرداد به کیف: %v)", orderNumber, oldStatus, newStatus, adminUsername, req.RefundToWallet),
 	}
-	_ = l.svcCtx.DB.WithContext(l.ctx).Create(&auditLog)
-
+	_ = l.svcCtx.DB.WithContext(l.ctx).Create(&auditLog).Error
+	_ = orderTotal
+	_ = orderPhone
+	_ = orderEmail
+	_ = customerID
 	return nil
 }
 
@@ -507,65 +603,55 @@ func (l *OrderDeskLogic) RetryOrderBotFulfillment(orderIDOrNo string) (*types.Re
 		return nil, xerr.NewErrMsg("محصول مرتبط با سفارش یافت نشد")
 	}
 
-	providerKey := prod.ExternalProvider
-	if providerKey == "" || providerKey == "third_party_api" {
-		providerKey = fulfillment.ProviderInsightX
+	itemQty := unfulfilledItem.Quantity
+	if itemQty <= 0 {
+		itemQty = 1
 	}
-
-	var settings []model.SystemSetting
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("category IN (?, ?, ?)", "bot_providers", "instant_delivery", "insightx").Find(&settings).Error
-
-	configMap := make(map[string]string)
-	for _, s := range settings {
-		configMap[s.Key] = s.Value
-	}
-
-	apiKey := configMap["provider_"+providerKey+"_api_key"]
-	baseURL := configMap["provider_"+providerKey+"_base_url"]
-	if apiKey == "" && providerKey == fulfillment.ProviderInsightX {
-		apiKey = configMap["provider_api_key"]
-		if apiKey == "" {
-			apiKey = configMap["insightx_api_key"]
-		}
-	}
-
-	if apiKey == "" {
-		return nil, fmt.Errorf("کلید API برای تامین‌کننده %s هنوز تنظیم نشده است", providerKey)
-	}
-
-	prodIDStr := prod.ExternalProductIDStr
-	if prodIDStr == "" && prod.ExternalProductID > 0 {
-		prodIDStr = strconv.FormatInt(prod.ExternalProductID, 10)
-	}
-
 	botReq := fulfillment.ProviderOrderRequest{
-		ProductID:      prodIDStr,
-		NumericID:      prod.ExternalProductID,
-		Quantity:       1,
-		IdempotencyKey: fmt.Sprintf("%s_retry_%d", order.ID.String(), time.Now().Unix()),
+		Quantity:       itemQty,
+		IdempotencyKey: fmt.Sprintf("%s_%s", order.ID.String(), unfulfilledItem.ID.String()),
+		OrderID:        order.ID.String(),
+		OrderItemID:    unfulfilledItem.ID.String(),
+		CustomerEmail:  order.CustomerEmail,
 	}
-
-	botCfg := fulfillment.ProviderConfig{
-		Key:     providerKey,
-		APIKey:  apiKey,
-		BaseURL: baseURL,
-	}
-
-	orderRes, oErr := l.svcCtx.FulfillmentManager.CreateOrder(providerKey, botCfg, botReq)
-	if oErr != nil || orderRes == nil || !orderRes.Success || orderRes.DeliveredPayload == "" {
+	orderRes, usedSource, oErr := l.svcCtx.FulfillmentManager.FulfillWithRouting(
+		l.svcCtx.DB.WithContext(l.ctx), prod, "", "", 0, botReq,
+	)
+	if oErr != nil || orderRes == nil || !orderRes.Success {
 		errMsg := "خطا در صدور از ربات (احتمالاً موجودی ربات یا کیف پول ناکافی است)"
 		if oErr != nil {
 			errMsg = oErr.Error()
 		}
 		return nil, fmt.Errorf("تلاش مجدد ناموفق: %s", errMsg)
 	}
+	if orderRes.DeliveredPayload == "" {
+		unfulfilledItem.ExternalOrderID = orderRes.OrderID
+		unfulfilledItem.ExternalProvider = usedSource
+		unfulfilledItem.SourceKey = usedSource
+		if orderRes.Instructions != "" {
+			unfulfilledItem.Instructions = orderRes.Instructions
+		}
+		_ = l.svcCtx.DB.WithContext(l.ctx).Save(unfulfilledItem)
+		msg := orderRes.Instructions
+		if msg == "" {
+			msg = "سفارش در حال پردازش توسط تامین‌کننده است؛ کمی بعد دوباره تلاش کنید."
+		}
+		return nil, fmt.Errorf("%s", msg)
+	}
 
-	// Save delivered payload
+	// Save delivered payload, source and cost snapshot
 	unfulfilledItem.DeliveredPayload = orderRes.DeliveredPayload
 	if orderRes.PayloadType != "" {
 		unfulfilledItem.DeliveredPayloadType = orderRes.PayloadType
 	}
 	unfulfilledItem.ExternalOrderID = orderRes.OrderID
+	unfulfilledItem.ExternalProvider = usedSource
+	unfulfilledItem.SourceKey = usedSource
+	unfulfilledItem.CostUSD = orderRes.TotalCostUSD
+	unfulfilledItem.CostToman = int64(orderRes.TotalCostUSD * float64(pricing.EffectiveUSDRate(l.svcCtx.DB.WithContext(l.ctx))))
+	if orderRes.Instructions != "" {
+		unfulfilledItem.Instructions = orderRes.Instructions
+	}
 	_ = l.svcCtx.DB.WithContext(l.ctx).Save(unfulfilledItem)
 
 	// Check if all items are completed
