@@ -31,7 +31,7 @@ var migrateCmd = &cobra.Command{
 			log.Fatalf("Failed to initialize vault: %v", vErr)
 		}
 
-		db, err := orm.InitPostgres(cfg.Postgres, cfg.Server.Debug)
+		db, err := orm.InitMySQL(cfg.Postgres, cfg.Server.Debug)
 		if err != nil {
 			if !cfg.Server.Debug {
 				log.Fatalf("Postgres connection failed: %v", err)

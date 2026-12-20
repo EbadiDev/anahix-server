@@ -8,8 +8,8 @@ import (
 )
 
 type CustomerNotification struct {
-	ID         uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	CustomerID uuid.UUID      `gorm:"type:uuid;index;not null" json:"customer_id"`
+	ID         uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	CustomerID uuid.UUID      `gorm:"type:varchar(36);index;not null" json:"customer_id"`
 	Title      string         `gorm:"size:255;not null" json:"title"`
 	Message    string         `gorm:"type:text;not null" json:"message"`
 	Type       string         `gorm:"size:50;default:'system'" json:"type"` // "order", "security", "loyalty", "system"
@@ -21,7 +21,7 @@ type CustomerNotification struct {
 }
 
 type SystemAnnouncement struct {
-	ID          uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID          uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title       string         `gorm:"size:255;not null" json:"title"`
 	Content     string         `gorm:"type:text;not null" json:"content"`
 	ImageURL    string         `gorm:"size:512" json:"image_url,omitempty"`
@@ -44,7 +44,7 @@ func (a *SystemAnnouncement) BeforeCreate(tx *gorm.DB) error {
 }
 
 type StockAlert struct {
-	ID        uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID        uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	ProductID string         `gorm:"size:100;index;not null" json:"product_id"`
 	Mobile    string         `gorm:"size:30;not null" json:"mobile"`
 	Email     string         `gorm:"size:255" json:"email"`
@@ -62,8 +62,8 @@ func (s *StockAlert) BeforeCreate(tx *gorm.DB) error {
 }
 
 type UserFavorite struct {
-	ID         uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	CustomerID uuid.UUID      `gorm:"type:uuid;index;not null" json:"customer_id"`
+	ID         uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	CustomerID uuid.UUID      `gorm:"type:varchar(36);index;not null" json:"customer_id"`
 	TargetType string         `gorm:"size:30;not null" json:"target_type"` // "product", "article", "guide"
 	TargetID   string         `gorm:"size:255;not null" json:"target_id"` // slug or id
 	Title      string         `gorm:"size:255" json:"title"`

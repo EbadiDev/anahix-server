@@ -199,7 +199,7 @@ func (c *Config) ValidateForProduction() error {
 		problems = append(problems, "VAULT_MASTER_KEY must be a unique secret of at least 32 characters")
 	}
 
-	if strings.TrimSpace(c.Postgres.Password) == "" || c.Postgres.Password == "postgrespassword" {
+	if strings.TrimSpace(c.Postgres.Password) == "" || c.Postgres.Password == "postgrespassword" || strings.TrimSpace(c.Postgres.Password) == "anahix_db_pass" {
 		problems = append(problems, "POSTGRES_PASSWORD must not use the default development password")
 	}
 	if strings.TrimSpace(c.Site.Domain) == "" || !strings.HasPrefix(c.Site.Domain, "http") {

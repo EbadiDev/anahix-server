@@ -10,8 +10,8 @@ import (
 // ProductSourceBinding maps a local product to a supplier product; multiple
 // bindings allow primary + fallback routing across supplier sources.
 type ProductSourceBinding struct {
-	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	ProductID      uuid.UUID  `gorm:"type:uuid;not null;index;uniqueIndex:idx_product_source_binding" json:"product_id"`
+	ID             uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ProductID      uuid.UUID  `gorm:"type:varchar(36);not null;index;uniqueIndex:idx_product_source_binding" json:"product_id"`
 	SourceKey      string     `gorm:"size:50;not null;uniqueIndex:idx_product_source_binding" json:"source_key"`
 	ExternalID     string     `gorm:"size:190;not null" json:"external_id"`
 	Priority       int        `gorm:"default:100" json:"priority"`
@@ -34,9 +34,9 @@ func (b *ProductSourceBinding) BeforeCreate(tx *gorm.DB) error {
 // SupplierOrderAttempt archives every upstream purchase attempt for auditing,
 // failover diagnostics, and cost tracking.
 type SupplierOrderAttempt struct {
-	ID              uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID         *uuid.UUID `gorm:"type:uuid;index" json:"order_id,omitempty"`
-	OrderItemID     *uuid.UUID `gorm:"type:uuid;index" json:"order_item_id,omitempty"`
+	ID              uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
+	OrderID         *uuid.UUID `gorm:"type:varchar(36);index" json:"order_id,omitempty"`
+	OrderItemID     *uuid.UUID `gorm:"type:varchar(36);index" json:"order_item_id,omitempty"`
 	SourceKey       string     `gorm:"size:50;not null;index" json:"source_key"`
 	ClientOrderID   string     `gorm:"size:120;index" json:"client_order_id"`
 	ExternalOrderID string     `gorm:"size:160;index" json:"external_order_id"`
@@ -59,7 +59,7 @@ func (a *SupplierOrderAttempt) BeforeCreate(tx *gorm.DB) error {
 
 // SupplierAlert stores operational alerts (low balance, sync errors, out of stock).
 type SupplierAlert struct {
-	ID         uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	ID         uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
 	SourceKey  string     `gorm:"size:50;not null;index" json:"source_key"`
 	AlertType  string     `gorm:"size:50;not null;index" json:"alert_type"` // low_balance, out_of_stock, sync_error, fulfillment_failed
 	Severity   string     `gorm:"size:20;default:'warning'" json:"severity"`
@@ -79,7 +79,7 @@ func (a *SupplierAlert) BeforeCreate(tx *gorm.DB) error {
 
 // SupplierTopup records manual top-ups made to a supplier balance.
 type SupplierTopup struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	SourceKey string    `gorm:"size:50;not null;index" json:"source_key"`
 	Currency  string    `gorm:"size:10;not null" json:"currency"`
 	Amount    float64   `gorm:"type:decimal(16,4);not null" json:"amount"`
@@ -98,7 +98,7 @@ func (t *SupplierTopup) BeforeCreate(tx *gorm.DB) error {
 
 // FulfillmentJob tracks async batch jobs such as AISUBS autoreg/codex tools.
 type FulfillmentJob struct {
-	ID           uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID           uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	SourceKey    string    `gorm:"size:50;not null;index" json:"source_key"`
 	ToolType     string    `gorm:"size:50;not null;index" json:"tool_type"` // autoreg, codex, mailbox_otp
 	BatchID      string    `gorm:"size:120;index" json:"batch_id"`

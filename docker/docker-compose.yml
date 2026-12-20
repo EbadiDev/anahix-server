@@ -1,0 +1,94 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: anahix-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: anahix_root_secret
+      MYSQL_DATABASE: anahix
+      MYSQL_USER: anahix
+      MYSQL_PASSWORD: anahix_db_pass
+    volumes:
+      - anahix_mysql_data:/var/lib/mysql
+    ports:
+      - "3307:3306"
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max_allowed_packet=256M
+      --innodb_log_file_size=256M
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - anahix-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: anahix-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - anahix_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - anahix-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: anahix-backend
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8080"
+      POSTGRES_HOST: mysql
+      POSTGRES_PORT: "3306"
+      POSTGRES_USER: anahix
+      POSTGRES_PASSWORD: anahix_db_pass
+      POSTGRES_DB: anahix
+      POSTGRES_SSLMODE: disable
+      REDIS_ADDR: redis:6379
+      REDIS_DB: "0"
+      SITE_DOMAIN: https://anahix.ir
+      CORS_ALLOWED_ORIGINS: https://anahix.ir,https://www.anahix.ir
+      DISABLE_AUTO_MIGRATE: "false"
+      SEED_DEMO_DATA: "false"
+      ALLOW_SOCIAL_SIMULATE: "false"
+      CATALOG_SYNC_INTERVAL_MINUTES: "10"
+      SUPPLIER_LOW_BALANCE_USD: "2"
+      TZ: Asia/Tehran
+    env_file:
+      - /data/anahix/secrets.env
+    volumes:
+      - anahix_uploads:/data/uploads
+      - anahix_config:/data/etc
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - anahix-net
+
+volumes:
+  anahix_mysql_data:
+  anahix_redis_data:
+  anahix_uploads:
+  anahix_config:
+
+networks:
+  anahix-net:
+    driver: bridge

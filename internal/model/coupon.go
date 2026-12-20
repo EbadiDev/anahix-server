@@ -15,7 +15,7 @@ const (
 )
 
 type Coupon struct {
-	ID                  uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                  uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Code                string         `gorm:"size:64;uniqueIndex;not null" json:"code"`
 	DiscountType        DiscountType   `gorm:"size:20;not null;default:'percentage'" json:"discount_type"`
 	DiscountValue       int64          `gorm:"not null" json:"discount_value"`
@@ -48,10 +48,10 @@ func (Coupon) TableName() string {
 
 // CouponUsage tracks which user consumed which coupon
 type CouponUsage struct {
-	ID            uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	CouponID      uuid.UUID `gorm:"type:uuid;not null;index" json:"coupon_id"`
+	ID            uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	CouponID      uuid.UUID `gorm:"type:varchar(36);not null;index" json:"coupon_id"`
 	CustomerPhone string    `gorm:"size:32;not null;index" json:"customer_phone"`
-	OrderID       uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
+	OrderID       uuid.UUID `gorm:"type:varchar(36);not null;index" json:"order_id"`
 	DiscountToman int64     `gorm:"not null" json:"discount_toman"`
 	CreatedAt     time.Time `json:"created_at"`
 }

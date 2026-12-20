@@ -8,16 +8,16 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/pkg/workerlock"
 	"github.com/glebarez/sqlite"
-	"gorm.io/driver/postgres"
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
-// InitPostgres initializes a PostgreSQL GORM connection
-func InitPostgres(cfg config.PostgresConfig, isDebug bool) (*gorm.DB, error) {
+// InitMySQL initializes a MySQL/MariaDB GORM connection
+func InitMySQL(cfg config.PostgresConfig, isDebug bool) (*gorm.DB, error) {
 	dsn := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s TimeZone=Asia/Tehran",
-		cfg.Host, cfg.Port, cfg.User, cfg.Password, cfg.DBName, cfg.SSLMode,
+		"%s:%s@tcp(%s:%d)/%s?charset=utf8mb4&parseTime=True&loc=Local",
+		cfg.User, cfg.Password, cfg.Host, cfg.Port, cfg.DBName,
 	)
 
 	logMode := logger.Warn
@@ -25,11 +25,11 @@ func InitPostgres(cfg config.PostgresConfig, isDebug bool) (*gorm.DB, error) {
 		logMode = logger.Info
 	}
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logMode),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to postgres: %w", err)
+		return nil, fmt.Errorf("failed to connect to mysql: %w", err)
 	}
 
 	sqlDB, err := db.DB()

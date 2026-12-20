@@ -26,15 +26,15 @@ const (
 )
 
 type InventoryItem struct {
-	ID        uuid.UUID           `gorm:"type:uuid;primaryKey" json:"id"`
-	ProductID uuid.UUID           `gorm:"type:uuid;not null;index:idx_product_status" json:"product_id"`
+	ID        uuid.UUID           `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ProductID uuid.UUID           `gorm:"type:varchar(36);not null;index:idx_product_status" json:"product_id"`
 	ItemType  ItemType            `gorm:"size:40;not null;default:'activation_url'" json:"item_type"`
 	
 	// Stored encrypted via AES-256-GCM
 	PayloadEncrypted string              `gorm:"type:text;not null" json:"-"`
 	
 	Status           InventoryItemStatus `gorm:"size:30;not null;default:'available';index:idx_product_status" json:"status"`
-	ReservedOrderID  *uuid.UUID          `gorm:"type:uuid;index" json:"reserved_order_id,omitempty"`
+	ReservedOrderID  *uuid.UUID          `gorm:"type:varchar(36);index" json:"reserved_order_id,omitempty"`
 	ReservedUntil    *time.Time          `json:"reserved_until,omitempty"`
 	SoldAt           *time.Time          `json:"sold_at,omitempty"`
 	DeliveredAt      *time.Time          `json:"delivered_at,omitempty"`

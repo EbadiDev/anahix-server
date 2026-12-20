@@ -42,12 +42,12 @@ const (
 )
 
 type Order struct {
-	ID          uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID          uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	OrderNumber string    `gorm:"size:64;uniqueIndex;not null" json:"order_number"`
 
 	CustomerPhone string     `gorm:"size:30;index" json:"customer_phone"`
 	CustomerEmail string     `gorm:"size:120;index" json:"customer_email"`
-	CustomerID    *uuid.UUID `gorm:"type:uuid;index" json:"customer_id,omitempty"`
+	CustomerID    *uuid.UUID `gorm:"type:varchar(36);index" json:"customer_id,omitempty"`
 	AccessToken   string     `gorm:"size:64;uniqueIndex;not null" json:"access_token"`
 
 	Status       OrderStatus  `gorm:"size:35;not null;default:'pending_payment';index" json:"status"`
@@ -80,7 +80,7 @@ type Order struct {
 	TwoFactorRequestedAt *time.Time      `json:"two_factor_requested_at,omitempty"`
 
 	// Operator SLA and internal notes
-	AssignedOperatorID *uuid.UUID `gorm:"type:uuid" json:"assigned_operator_id,omitempty"`
+	AssignedOperatorID *uuid.UUID `gorm:"type:varchar(36)" json:"assigned_operator_id,omitempty"`
 	OperatorNotes      string     `gorm:"type:text" json:"operator_notes,omitempty"`
 	CardReceiptURL     string     `gorm:"size:512" json:"card_receipt_url,omitempty"`
 
@@ -110,10 +110,10 @@ func (o *Order) BeforeCreate(tx *gorm.DB) error {
 }
 
 type OrderItem struct {
-	ID              uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID         uuid.UUID  `gorm:"type:uuid;not null;index" json:"order_id"`
-	ProductID       uuid.UUID  `gorm:"type:uuid;not null;index" json:"product_id"`
-	InventoryItemID *uuid.UUID `gorm:"type:uuid" json:"inventory_item_id,omitempty"`
+	ID              uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
+	OrderID         uuid.UUID  `gorm:"type:varchar(36);not null;index" json:"order_id"`
+	ProductID       uuid.UUID  `gorm:"type:varchar(36);not null;index" json:"product_id"`
+	InventoryItemID *uuid.UUID `gorm:"type:varchar(36)" json:"inventory_item_id,omitempty"`
 
 	ProductTitle   string       `gorm:"size:255;not null" json:"product_title"`
 	ProductSlug    string       `gorm:"size:120;not null" json:"product_slug"`

@@ -17,7 +17,7 @@ const (
 )
 
 type AdminUser struct {
-	ID             uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID             uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Username       string         `gorm:"size:60;uniqueIndex;not null" json:"username"`
 	PasswordHash   string         `gorm:"size:255;not null" json:"-"`
 	FullName       string         `gorm:"size:120" json:"full_name"`
@@ -53,7 +53,7 @@ func (a *AdminUser) CheckPassword(plain string) bool {
 }
 
 type BannedIP struct {
-	ID         uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID         uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	IPAddress  string         `gorm:"size:64;uniqueIndex;not null" json:"ip_address"`
 	Reason     string         `gorm:"size:255;not null" json:"reason"`
 	Username   string         `gorm:"size:120" json:"username,omitempty"`
@@ -73,7 +73,7 @@ func (b *BannedIP) BeforeCreate(tx *gorm.DB) error {
 // Scopes are namespaced (e.g. admin_account, admin_ip) so the same table can be
 // reused by other login surfaces without key collisions.
 type LoginAttempt struct {
-	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	ID             uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Scope          string     `gorm:"size:40;not null;uniqueIndex:idx_login_attempt_scope_identifier" json:"scope"`
 	Identifier     string     `gorm:"size:190;not null;uniqueIndex:idx_login_attempt_scope_identifier" json:"identifier"`
 	FailedAttempts int        `gorm:"not null;default:0" json:"failed_attempts"`

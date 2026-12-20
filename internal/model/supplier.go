@@ -11,7 +11,7 @@ import (
 // SupplierSource is the database-backed registry of upstream product suppliers.
 // API keys are encrypted at rest with the vault.
 type SupplierSource struct {
-	ID              uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID              uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Key             string         `gorm:"size:50;uniqueIndex;not null" json:"key"`
 	Name            string         `gorm:"size:120" json:"name"`
 	NameFA          string         `gorm:"size:160" json:"name_fa"`
@@ -70,7 +70,7 @@ func (s *SupplierSource) AfterFind(tx *gorm.DB) error {
 
 // SupplierProduct is the persisted catalog snapshot for a supplier source.
 type SupplierProduct struct {
-	ID           uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID           uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	SourceKey    string    `gorm:"size:50;not null;uniqueIndex:idx_supplier_product_identity" json:"source_key"`
 	ExternalID   string    `gorm:"size:190;not null;uniqueIndex:idx_supplier_product_identity" json:"external_id"`
 	Name         string    `gorm:"size:255" json:"name"`
@@ -104,7 +104,7 @@ func (p *SupplierProduct) BeforeCreate(tx *gorm.DB) error {
 
 // PricingRule defines reusable margin/markup/rounding overrides by scope.
 type PricingRule struct {
-	ID               uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID               uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Name             string    `gorm:"size:120;not null" json:"name"`
 	ScopeType        string    `gorm:"size:20;not null;index" json:"scope_type"` // global, source, group, product
 	ScopeKey         string    `gorm:"size:190;not null;index" json:"scope_key"`

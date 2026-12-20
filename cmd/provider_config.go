@@ -48,7 +48,7 @@ var setProviderCmd = &cobra.Command{
 			log.Fatalf("Failed to initialize vault: %v", vErr)
 		}
 
-		db, err := orm.InitPostgres(cfg.Postgres, cfg.Server.Debug)
+		db, err := orm.InitMySQL(cfg.Postgres, cfg.Server.Debug)
 		if err != nil {
 			log.Printf("⚠️ Postgres unavailable (%v); using local SQLite anahix.db", err)
 			db, err = orm.InitLocalSQLite("anahix.db")

@@ -9,7 +9,7 @@ import (
 
 // LoyaltyTier represents a dynamic VIP & customer loyalty tier stored in database
 type LoyaltyTier struct {
-	ID              uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID              uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Code            string         `gorm:"size:40;uniqueIndex;not null" json:"code"` // bronze, silver, gold, diamond, etc.
 	Name            string         `gorm:"size:80;not null" json:"name"`             // برنزی (عادی), نقره‌ای, طلایی (ریسلرها)
 	NameEN          string         `gorm:"size:80" json:"name_en"`                  // Bronze, Silver, Gold

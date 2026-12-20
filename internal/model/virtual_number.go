@@ -18,7 +18,7 @@ const (
 )
 
 type VirtualNumberOrder struct {
-	ID             uuid.UUID           `gorm:"type:uuid;primary_key" json:"id"`
+	ID             uuid.UUID           `gorm:"type:varchar(36);primary_key" json:"id"`
 	OrderNo        string              `gorm:"size:64;uniqueIndex;not null" json:"order_no"`
 	ProviderOrderID int64               `gorm:"index" json:"provider_order_id"`
 	FiveSimOrderID int64               `gorm:"index" json:"fivesim_order_id,omitempty"`
@@ -35,7 +35,7 @@ type VirtualNumberOrder struct {
 	SMSCode        string              `gorm:"size:32" json:"sms_code"`
 	SMSText        string              `gorm:"type:text" json:"sms_text"`
 	CustomerPhone  string              `gorm:"size:32" json:"customer_phone"`
-	CustomerID     *uuid.UUID          `gorm:"type:uuid;index" json:"customer_id,omitempty"`
+	CustomerID     *uuid.UUID          `gorm:"type:varchar(36);index" json:"customer_id,omitempty"`
 	ExpiresAt      time.Time           `json:"expires_at"`
 	CreatedAt      time.Time           `json:"created_at"`
 	UpdatedAt      time.Time           `json:"updated_at"`

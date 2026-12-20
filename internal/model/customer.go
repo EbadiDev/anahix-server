@@ -9,7 +9,7 @@ import (
 )
 
 type Customer struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID           uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Phone        string         `gorm:"size:30;uniqueIndex;not null" json:"phone"`
 	FirstName    string         `gorm:"size:60" json:"first_name,omitempty"`
 	LastName     string         `gorm:"size:60" json:"last_name,omitempty"`
@@ -81,7 +81,7 @@ func (c *Customer) BeforeCreate(tx *gorm.DB) error {
 }
 
 type OTPVerification struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Phone     string    `gorm:"size:30;index;not null" json:"phone"`
 	Code      string    `gorm:"size:10;not null" json:"code"`
 	ExpiresAt time.Time `gorm:"index;not null" json:"expires_at"`

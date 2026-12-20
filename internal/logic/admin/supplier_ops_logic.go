@@ -443,9 +443,12 @@ func (l *SupplierOpsLogic) ProfitReport(req *types.ProfitReportRequest) (*types.
 	case "source":
 		groupExpr = "CASE WHEN oi.source_key <> '' THEN oi.source_key ELSE oi.external_provider END"
 	case "day":
-		if l.svcCtx.DB.Dialector.Name() == "postgres" {
+		switch l.svcCtx.DB.Dialector.Name() {
+		case "mysql", "mysql_mysql":
+			groupExpr = "DATE_FORMAT(o.paid_at, '%Y-%m-%d')"
+		case "postgres":
 			groupExpr = "TO_CHAR(o.paid_at, 'YYYY-MM-DD')"
-		} else {
+		default:
 			groupExpr = "strftime('%Y-%m-%d', o.paid_at)"
 		}
 	default:

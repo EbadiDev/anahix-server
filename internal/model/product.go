@@ -25,7 +25,7 @@ const (
 )
 
 type Product struct {
-	ID                 uuid.UUID       `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                 uuid.UUID       `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title              string          `gorm:"size:255;not null" json:"title"`
 	TitleFA            string          `gorm:"size:255;not null" json:"title_fa"`
 	Slug               string          `gorm:"size:120;uniqueIndex;not null" json:"slug"`

@@ -65,7 +65,7 @@ func runServer() {
 	}
 
 	// Initialize DB (Postgres connection with fallback to SQLite for local development if Postgres not reachable)
-	db, err := orm.InitPostgres(cfg.Postgres, cfg.Server.Debug)
+	db, err := orm.InitMySQL(cfg.Postgres, cfg.Server.Debug)
 	if err != nil {
 		log.Printf("⚠️ Postgres connection failed (%v). Falling back to persistent local SQLite 'anahix.db' for development...", err)
 		localDB, localErr := orm.InitLocalSQLite("anahix.db")

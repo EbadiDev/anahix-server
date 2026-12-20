@@ -30,10 +30,10 @@ const (
 
 // Transaction represents a financial or digital asset transaction record
 type Transaction struct {
-	ID                uuid.UUID         `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                uuid.UUID         `gorm:"type:varchar(36);primaryKey" json:"id"`
 	TransactionNumber string            `gorm:"size:64;uniqueIndex;not null" json:"transaction_number"`
-	CustomerID        *uuid.UUID        `gorm:"type:uuid;index" json:"customer_id,omitempty"`
-	OrderID           *uuid.UUID        `gorm:"type:uuid;index" json:"order_id,omitempty"`
+	CustomerID        *uuid.UUID        `gorm:"type:varchar(36);index" json:"customer_id,omitempty"`
+	OrderID           *uuid.UUID        `gorm:"type:varchar(36);index" json:"order_id,omitempty"`
 	OrderType         TransactionType   `gorm:"size:32;not null;index" json:"order_type"`
 	CustomerPhone     string            `gorm:"size:32;index" json:"customer_phone"`
 	CustomerEmail     string            `gorm:"size:120;index" json:"customer_email"`
@@ -64,8 +64,8 @@ func (Transaction) TableName() string {
 
 // AdminActionLog represents an immutable record of an administrative action
 type AdminActionLog struct {
-	ID            uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	AdminID       *uuid.UUID     `gorm:"type:uuid;index" json:"admin_id,omitempty"`
+	ID            uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	AdminID       *uuid.UUID     `gorm:"type:varchar(36);index" json:"admin_id,omitempty"`
 	AdminUsername string         `gorm:"size:60;not null;index" json:"admin_username"`
 	Action        string         `gorm:"size:60;not null;index" json:"action"`
 	Resource      string         `gorm:"size:60;not null;index" json:"resource"`

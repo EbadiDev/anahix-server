@@ -12,8 +12,8 @@ import (
 
 // ContentCategory represents taxonomy for both Blog articles and Help guides
 type ContentCategory struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	ParentID     *uuid.UUID     `gorm:"type:uuid;index" json:"parent_id,omitempty"`
+	ID           uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ParentID     *uuid.UUID     `gorm:"type:varchar(36);index" json:"parent_id,omitempty"`
 	Name         string         `gorm:"size:120;not null" json:"name"`
 	Slug         string         `gorm:"size:120;uniqueIndex;not null" json:"slug"`
 	Type         string         `gorm:"size:30;not null;index" json:"type"` // "blog" | "help" | "product"
@@ -43,7 +43,7 @@ type TOCItem struct {
 
 // Article represents blog posts, news, tutorials and AI comparisons
 type Article struct {
-	ID                  uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                  uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title               string         `gorm:"size:255;not null" json:"title"`
 	Slug                string         `gorm:"size:150;uniqueIndex;not null" json:"slug"`
 	Excerpt             string         `gorm:"type:text" json:"excerpt"`
@@ -63,7 +63,7 @@ type Article struct {
 	PublishedAt         *time.Time     `json:"published_at"`
 
 	// Store Integration (CTA to purchase related account or virtual number)
-	RelatedProductID    *uuid.UUID     `gorm:"type:uuid;index" json:"related_product_id,omitempty"`
+	RelatedProductID    *uuid.UUID     `gorm:"type:varchar(36);index" json:"related_product_id,omitempty"`
 	RelatedProductTitle string         `gorm:"size:255" json:"related_product_title,omitempty"`
 	RelatedProductSlug  string         `gorm:"size:120" json:"related_product_slug,omitempty"`
 	RelatedProductPrice int64          `gorm:"default:0" json:"related_product_price,omitempty"`
@@ -126,7 +126,7 @@ func (a *Article) GetTagsSlice() []string {
 
 // HelpGuide represents Knowledge Base articles, error troubleshooting, and service guides
 type HelpGuide struct {
-	ID                  uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                  uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title               string         `gorm:"size:255;not null" json:"title"`
 	Slug                string         `gorm:"size:150;uniqueIndex;not null" json:"slug"`
 	Excerpt             string         `gorm:"type:text" json:"excerpt"`
@@ -149,7 +149,7 @@ type HelpGuide struct {
 	PublishedAt         *time.Time     `json:"published_at"`
 
 	// Store Integration (CTA to purchase related account or virtual number)
-	RelatedProductID    *uuid.UUID     `gorm:"type:uuid;index" json:"related_product_id,omitempty"`
+	RelatedProductID    *uuid.UUID     `gorm:"type:varchar(36);index" json:"related_product_id,omitempty"`
 	RelatedProductTitle string         `gorm:"size:255" json:"related_product_title,omitempty"`
 	RelatedProductSlug  string         `gorm:"size:120" json:"related_product_slug,omitempty"`
 	RelatedProductPrice int64          `gorm:"default:0" json:"related_product_price,omitempty"`
@@ -189,9 +189,9 @@ func (h *HelpGuide) BeforeUpdate(tx *gorm.DB) error {
 
 // ArticleComment represents reader comments on blog posts
 type ArticleComment struct {
-	ID          uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	ArticleID   uuid.UUID      `gorm:"type:uuid;not null;index" json:"article_id"`
-	CustomerID  *uuid.UUID     `gorm:"type:uuid;index" json:"customer_id,omitempty"`
+	ID          uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ArticleID   uuid.UUID      `gorm:"type:varchar(36);not null;index" json:"article_id"`
+	CustomerID  *uuid.UUID     `gorm:"type:varchar(36);index" json:"customer_id,omitempty"`
 	AuthorName  string         `gorm:"size:120;not null" json:"author_name"`
 	Email       string         `gorm:"size:120" json:"email,omitempty"`
 	Content     string         `gorm:"type:text;not null" json:"content"`
@@ -214,8 +214,8 @@ func (c *ArticleComment) BeforeCreate(tx *gorm.DB) error {
 
 // ArticleLike tracks article likes per voter/user to support persistent toggle (like / unlike)
 type ArticleLike struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	ArticleID uuid.UUID `gorm:"type:uuid;not null;index" json:"article_id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ArticleID uuid.UUID `gorm:"type:varchar(36);not null;index" json:"article_id"`
 	VoterKey  string    `gorm:"size:120;not null;index" json:"voter_key"` // IP or customer ID
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -229,8 +229,8 @@ func (a *ArticleLike) BeforeCreate(tx *gorm.DB) error {
 
 // ArticleView tracks unique article views per IP in database
 type ArticleView struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	ArticleID uuid.UUID `gorm:"type:uuid;index;not null" json:"article_id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ArticleID uuid.UUID `gorm:"type:varchar(36);index;not null" json:"article_id"`
 	IP        string    `gorm:"size:64;index;not null" json:"ip"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
@@ -244,8 +244,8 @@ func (v *ArticleView) BeforeCreate(tx *gorm.DB) error {
 
 // HelpGuideView tracks unique help guide views per IP in database
 type HelpGuideView struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	GuideID   uuid.UUID `gorm:"type:uuid;index;not null" json:"guide_id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	GuideID   uuid.UUID `gorm:"type:varchar(36);index;not null" json:"guide_id"`
 	IP        string    `gorm:"size:64;index;not null" json:"ip"`
 	CreatedAt time.Time `gorm:"index" json:"created_at"`
 }
@@ -259,8 +259,8 @@ func (v *HelpGuideView) BeforeCreate(tx *gorm.DB) error {
 
 // GuideFeedback prevents repeated helpful/unhelpful votes from the same IP/voter
 type GuideFeedback struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	GuideID   uuid.UUID `gorm:"type:uuid;not null;index" json:"guide_id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	GuideID   uuid.UUID `gorm:"type:varchar(36);not null;index" json:"guide_id"`
 	VoterKey  string    `gorm:"size:120;not null;index" json:"voter_key"` // IP or customer phone
 	IsHelpful bool      `gorm:"not null" json:"is_helpful"`
 	CreatedAt time.Time `json:"created_at"`
@@ -275,7 +275,7 @@ func (f *GuideFeedback) BeforeCreate(tx *gorm.DB) error {
 
 // ContentTemplate stores pre-built reusable drafting templates for articles and help guides
 type ContentTemplate struct {
-	ID              uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID              uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title           string         `gorm:"size:150;not null" json:"title"`
 	Slug            string         `gorm:"size:120;uniqueIndex;not null" json:"slug"`
 	Type            string         `gorm:"size:30;not null;default:'all';index" json:"type"` // "all" | "blog" | "help"
@@ -298,7 +298,7 @@ func (t *ContentTemplate) BeforeCreate(tx *gorm.DB) error {
 
 // ServiceTarget represents AI services and platform targets for guides and products
 type ServiceTarget struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Key       string    `gorm:"size:60;uniqueIndex;not null" json:"key"` // "gemini", "chatgpt", "claude", "virtual_number", "general"
 	Label     string    `gorm:"size:120;not null" json:"label"`
 	Icon      string    `gorm:"size:60;default:'Sparkles'" json:"icon"`

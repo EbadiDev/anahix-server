@@ -28,7 +28,7 @@ var scrubLegacyCmd = &cobra.Command{
 		if err != nil {
 			log.Fatalf("Failed to load config: %v", err)
 		}
-		db, err := orm.InitPostgres(cfg.Postgres, false)
+		db, err := orm.InitMySQL(cfg.Postgres, false)
 		if err != nil {
 			log.Printf("⚠️ Postgres unavailable (%v); using local SQLite anahix.db", err)
 			db, err = orm.InitLocalSQLite("anahix.db")

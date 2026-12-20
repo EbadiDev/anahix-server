@@ -9,8 +9,8 @@ import (
 
 // StoreCategory represents hierarchical product categories (e.g. AI -> Chatbots -> Gemini)
 type StoreCategory struct {
-	ID          uuid.UUID       `gorm:"type:uuid;primaryKey" json:"id"`
-	ParentID    *uuid.UUID      `gorm:"type:uuid;index" json:"parent_id,omitempty"`
+	ID          uuid.UUID       `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ParentID    *uuid.UUID      `gorm:"type:varchar(36);index" json:"parent_id,omitempty"`
 	TitleFA     string          `gorm:"size:120;not null" json:"title_fa"`
 	TitleEN     string          `gorm:"size:120" json:"title_en"`
 	Slug        string          `gorm:"size:100;uniqueIndex;not null" json:"slug"`

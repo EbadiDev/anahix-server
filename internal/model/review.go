@@ -18,13 +18,13 @@ const (
 
 // Review represents buyer social proof, rating, comment and tags
 type Review struct {
-	ID               uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
-	ProductID        uuid.UUID      `gorm:"type:uuid;not null;index" json:"product_id"`
+	ID               uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ProductID        uuid.UUID      `gorm:"type:varchar(36);not null;index" json:"product_id"`
 	ProductSlug      string         `gorm:"size:120;index" json:"product_slug"`
 	ProductTitle     string         `gorm:"size:255" json:"product_title"`
-	OrderID          *uuid.UUID     `gorm:"type:uuid;index" json:"order_id,omitempty"`
+	OrderID          *uuid.UUID     `gorm:"type:varchar(36);index" json:"order_id,omitempty"`
 	OrderNumber      string         `gorm:"size:64;index" json:"order_number,omitempty"`
-	CustomerID       *uuid.UUID     `gorm:"type:uuid;index" json:"customer_id,omitempty"`
+	CustomerID       *uuid.UUID     `gorm:"type:varchar(36);index" json:"customer_id,omitempty"`
 	CustomerPhone    string         `gorm:"size:30;index" json:"customer_phone"`
 	CustomerName     string         `gorm:"size:120" json:"customer_name"`
 	Rating           int            `gorm:"not null;index" json:"rating"` // 1 to 5 stars
@@ -65,8 +65,8 @@ func (r *Review) GetTagsSlice() []string {
 
 // ReviewHelpfulVote tracks votes to prevent duplicate upvotes
 type ReviewHelpfulVote struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	ReviewID  uuid.UUID `gorm:"type:uuid;not null;index" json:"review_id"`
+	ID        uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	ReviewID  uuid.UUID `gorm:"type:varchar(36);not null;index" json:"review_id"`
 	VoterKey  string    `gorm:"size:120;not null;index" json:"voter_key"` // IP or Customer Phone/ID
 	CreatedAt time.Time `json:"created_at"`
 }

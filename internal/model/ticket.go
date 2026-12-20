@@ -42,9 +42,9 @@ const (
 
 // Ticket represents a customer support ticket
 type Ticket struct {
-	ID                  uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	ID                  uuid.UUID      `gorm:"type:varchar(36);primaryKey" json:"id"`
 	TicketNumber        string         `gorm:"size:64;uniqueIndex;not null" json:"ticket_number"`
-	CustomerID          uuid.UUID      `gorm:"type:uuid;index;not null" json:"customer_id"`
+	CustomerID          uuid.UUID      `gorm:"type:varchar(36);index;not null" json:"customer_id"`
 	CustomerPhone       string         `gorm:"size:30;index" json:"customer_phone"`
 	CustomerName        string         `gorm:"size:120" json:"customer_name"`
 	CustomerEmail       string         `gorm:"size:120;index" json:"customer_email"`
@@ -55,7 +55,7 @@ type Ticket struct {
 	RelatedOrderNo      string         `gorm:"size:64;index" json:"related_order_no,omitempty"`
 	NotifyViaSMS        bool           `gorm:"default:true" json:"notify_via_sms"`
 	NotifyViaEmail      bool           `gorm:"default:true" json:"notify_via_email"`
-	AssignedAdminID     *uuid.UUID     `gorm:"type:uuid;index" json:"assigned_admin_id,omitempty"`
+	AssignedAdminID     *uuid.UUID     `gorm:"type:varchar(36);index" json:"assigned_admin_id,omitempty"`
 	AssignedAdminName   string         `gorm:"size:120" json:"assigned_admin_name,omitempty"`
 	SatisfactionRating  int            `gorm:"default:0" json:"satisfaction_rating,omitempty"` // 1 to 5
 	SatisfactionComment string         `gorm:"size:500" json:"satisfaction_comment,omitempty"`
@@ -104,8 +104,8 @@ type TicketAttachment struct {
 
 // TicketMessage represents one message in a ticket thread
 type TicketMessage struct {
-	ID              uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	TicketID        uuid.UUID `gorm:"type:uuid;not null;index" json:"ticket_id"`
+	ID              uuid.UUID `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TicketID        uuid.UUID `gorm:"type:varchar(36);not null;index" json:"ticket_id"`
 	SenderType      string    `gorm:"size:30;not null" json:"sender_type"` // "customer", "admin", "system"
 	SenderID        string    `gorm:"size:64;not null" json:"sender_id"`
 	SenderName      string    `gorm:"size:120" json:"sender_name"`
