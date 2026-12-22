@@ -35,6 +35,7 @@ import (
 )
 
 var configPath string
+var skipSeed bool
 
 var runCmd = &cobra.Command{
 	Use:   "run",
@@ -45,6 +46,7 @@ var runCmd = &cobra.Command{
 }
 
 func init() {
+	runCmd.Flags().BoolVar(&skipSeed, "skip-seed", false, "Skip demo seed writes on existing databases")
 	runCmd.Flags().StringVarP(&configPath, "config", "c", "etc/config.yaml", "Path to config file")
 }
 
@@ -95,11 +97,13 @@ func runServer() {
 	// Encrypt legacy plaintext gateway/system secrets at rest
 	encryptExistingSecrets(db)
 
-	// Run ArchNet-style migrations and initial database seeders
-	initialize.StartInitDatabase(db)
+	if !skipSeed {
+		// Run ArchNet-style migrations and initial database seeders
+		initialize.StartInitDatabase(db)
 
-	// Seed default admin and sample products if table is empty
-	seedInitialData(db, cfg.Server.Debug || strings.EqualFold(os.Getenv("SEED_DEMO_DATA"), "true"))
+		// Seed default admin and sample products if table is empty
+		seedInitialData(db, cfg.Server.Debug || strings.EqualFold(os.Getenv("SEED_DEMO_DATA"), "true"))
+	}
 
 	svcCtx, err := svc.NewServiceContext(cfg, db)
 	if err != nil {

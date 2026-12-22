@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/logic/notification"
+	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
@@ -70,6 +70,9 @@ func (l *ProductAdminLogic) CreateProduct(p *model.Product) (*model.Product, err
 		p.ID = uuid.New()
 	}
 
+	if err := l.validateStorefront(p.ID, p.Storefront); err != nil {
+		return nil, err
+	}
 	if p.Slug == "" {
 		p.Slug = fmt.Sprintf("prod-%s", p.ID.String()[:8])
 	}
@@ -238,6 +241,12 @@ func (l *ProductAdminLogic) UpdateProduct(prodID uuid.UUID, req *types.AdminUpda
 		} else {
 			existing.FlashSaleEndAt = nil
 		}
+	}
+	if req.Storefront != nil {
+		if err := l.validateStorefront(prodID, req.Storefront); err != nil {
+			return nil, err
+		}
+		existing.Storefront = req.Storefront
 	}
 	if req.BadgesJSON != nil {
 		existing.BadgesJSON = *req.BadgesJSON

@@ -77,6 +77,16 @@ func RunSchemaMigrations(db *gorm.DB) error {
 				return tx.AutoMigrate(&workerlock.WorkerLease{})
 			},
 		},
+		{
+			Version: "0005",
+			Name:    "product_storefront_options",
+			Up: func(tx *gorm.DB) error {
+				if tx.Migrator().HasColumn(&model.Product{}, "Storefront") {
+					return nil
+				}
+				return tx.Migrator().AddColumn(&model.Product{}, "Storefront")
+			},
+		},
 	}
 
 	for _, step := range steps {

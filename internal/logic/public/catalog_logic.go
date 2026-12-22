@@ -116,7 +116,19 @@ func (l *CatalogLogic) ListProducts(search string, page, pageSize int) ([]types.
 			origPrice = p.PriceToman
 		}
 
+		var plans []types.ProductPlan
+		if json.Unmarshal([]byte(p.PlansJSON), &plans) != nil {
+			plans = nil
+		}
+		for j := range plans {
+			plans[j].BaseCostUSD = 0
+			plans[j].ExternalProvider = ""
+			plans[j].ExternalProductID = 0
+			plans[j].ExternalProductIDStr = ""
+		}
 		result[i] = types.ProductListItem{
+			CatalogPlans:         plans,
+			Storefront:           p.Storefront,
 			ID:                   p.ID.String(),
 			Title:                p.Title,
 			TitleFA:              p.TitleFA,
@@ -271,6 +283,7 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 	detail := &types.ProductDetail{
 
 		ProductListItem: types.ProductListItem{
+			Storefront:           p.Storefront,
 			ID:                   p.ID.String(),
 			Title:                p.Title,
 			TitleFA:              p.TitleFA,

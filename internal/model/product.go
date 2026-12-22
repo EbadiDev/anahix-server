@@ -24,20 +24,27 @@ const (
 	CategoryDigitalCode     ProductCategory = "digital_code"     // License / Gift cards
 )
 
+// StorefrontOptions contains only public merchandising data, never supplier credentials or routing IDs.
+type StorefrontOptions struct {
+	RelatedIDs []uuid.UUID `json:"related_ids"`
+	Suppliers  []string    `json:"suppliers"`
+}
+
 type Product struct {
-	ID                 uuid.UUID       `gorm:"type:varchar(36);primaryKey" json:"id"`
-	Title              string          `gorm:"size:255;not null" json:"title"`
-	TitleFA            string          `gorm:"size:255;not null" json:"title_fa"`
-	Slug               string          `gorm:"size:120;uniqueIndex;not null" json:"slug"`
-	Description        string          `gorm:"type:text" json:"description"`
-	Category           ProductCategory `gorm:"size:50;not null;index" json:"category"`
-	DeliveryType       DeliveryType    `gorm:"size:30;not null;default:'instant'" json:"delivery_type"`
-	SLAMinMinutes      int             `gorm:"default:0" json:"sla_min_minutes"`
-	SLAMaxMinutes      int             `gorm:"default:0" json:"sla_max_minutes"`
-	SLADisplayText     string          `gorm:"size:255" json:"sla_display_text"`
-	OperatingHours     string          `gorm:"size:100;default:'09:00 - 23:00'" json:"operating_hours"`
-	WarrantyText       string          `gorm:"size:255" json:"warranty_text"`
-	DeliveryMethodText string          `gorm:"size:255" json:"delivery_method_text"`
+	Storefront         *StorefrontOptions `gorm:"type:text;serializer:json" json:"storefront,omitempty"`
+	ID                 uuid.UUID          `gorm:"type:varchar(36);primaryKey" json:"id"`
+	Title              string             `gorm:"size:255;not null" json:"title"`
+	TitleFA            string             `gorm:"size:255;not null" json:"title_fa"`
+	Slug               string             `gorm:"size:120;uniqueIndex;not null" json:"slug"`
+	Description        string             `gorm:"type:text" json:"description"`
+	Category           ProductCategory    `gorm:"size:50;not null;index" json:"category"`
+	DeliveryType       DeliveryType       `gorm:"size:30;not null;default:'instant'" json:"delivery_type"`
+	SLAMinMinutes      int                `gorm:"default:0" json:"sla_min_minutes"`
+	SLAMaxMinutes      int                `gorm:"default:0" json:"sla_max_minutes"`
+	SLADisplayText     string             `gorm:"size:255" json:"sla_display_text"`
+	OperatingHours     string             `gorm:"size:100;default:'09:00 - 23:00'" json:"operating_hours"`
+	WarrantyText       string             `gorm:"size:255" json:"warranty_text"`
+	DeliveryMethodText string             `gorm:"size:255" json:"delivery_method_text"`
 
 	// Reseller pricing
 	BaseCostUSD        float64 `gorm:"type:decimal(10,2);default:0" json:"base_cost_usd"`

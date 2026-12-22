@@ -10,47 +10,49 @@ import (
 // Public Storefront DTOs
 
 type ProductListItem struct {
-	ID                   string   `json:"id"`
-	Title                string   `json:"title"`
-	TitleFA              string   `json:"title_fa"`
-	Slug                 string   `json:"slug"`
-	Category             string   `json:"category"`
-	DeliveryType         string   `json:"delivery_type"`
-	PriceToman           int64    `json:"price_toman"`
-	BaseCostUSD          float64  `json:"base_cost_usd,omitempty"`
-	SLAMinMinutes        int      `json:"sla_min_minutes"`
-	SLAMaxMinutes        int      `json:"sla_max_minutes"`
-	SLADisplayText       string   `json:"sla_display_text"`
-	OperatingHours       string   `json:"operating_hours"`
-	WarrantyText         string   `json:"warranty_text,omitempty"`
-	DeliveryMethodText   string   `json:"delivery_method_text,omitempty"`
-	IconURL              string   `json:"icon_url"`
-	BannerURL            string   `json:"banner_url"`
-	ImageURL             string   `json:"image_url,omitempty"`
-	IsFlashSale          bool     `json:"is_flash_sale"`
-	FlashSalePriceToman  int64    `json:"flash_sale_price_toman"`
-	FlashSaleEndAt       *string  `json:"flash_sale_end_at,omitempty"`
-	FlashSaleStock       int      `json:"flash_sale_stock"`
-	FlashSaleSold        int      `json:"flash_sale_sold"`
-	OriginalPriceToman   int64    `json:"original_price_toman,omitempty"`
-	DiscountPercent      int      `json:"discount_percent,omitempty"`
-	IsBestSeller         bool     `json:"is_best_seller"`
-	IsFeatured           bool     `json:"is_featured"`
-	RatingAverage        float64  `json:"rating_average"`
-	SalesCount           int      `json:"sales_count"`
-	BadgesJSON           string   `json:"badges_json,omitempty"`
-	AvailableStock       int64    `json:"available_stock"`
-	IsActive             bool     `json:"is_active"`
-	GroupTag             string   `json:"group_tag,omitempty"`
-	GroupTitleFA         string   `json:"group_title_fa,omitempty"`
-	StockDisplayMode     string   `json:"stock_display_mode,omitempty"`
-	StockMode            string   `json:"stock_mode,omitempty"`
-	OutOfStockText       string   `json:"out_of_stock_text,omitempty"`
-	Features             []string `json:"features,omitempty"`
-	SupplierDeliveryKind string   `json:"supplier_delivery_kind,omitempty"`
-	SupplierWarranty     string   `json:"supplier_warranty,omitempty"`
-	SupplierTiersJSON    string   `json:"supplier_tiers_json,omitempty"`
-	SupplierStock        int64    `json:"supplier_stock,omitempty"`
+	Storefront           *model.StorefrontOptions `json:"storefront,omitempty"`
+	CatalogPlans         []ProductPlan            `json:"plans,omitempty"`
+	ID                   string                   `json:"id"`
+	Title                string                   `json:"title"`
+	TitleFA              string                   `json:"title_fa"`
+	Slug                 string                   `json:"slug"`
+	Category             string                   `json:"category"`
+	DeliveryType         string                   `json:"delivery_type"`
+	PriceToman           int64                    `json:"price_toman"`
+	BaseCostUSD          float64                  `json:"base_cost_usd,omitempty"`
+	SLAMinMinutes        int                      `json:"sla_min_minutes"`
+	SLAMaxMinutes        int                      `json:"sla_max_minutes"`
+	SLADisplayText       string                   `json:"sla_display_text"`
+	OperatingHours       string                   `json:"operating_hours"`
+	WarrantyText         string                   `json:"warranty_text,omitempty"`
+	DeliveryMethodText   string                   `json:"delivery_method_text,omitempty"`
+	IconURL              string                   `json:"icon_url"`
+	BannerURL            string                   `json:"banner_url"`
+	ImageURL             string                   `json:"image_url,omitempty"`
+	IsFlashSale          bool                     `json:"is_flash_sale"`
+	FlashSalePriceToman  int64                    `json:"flash_sale_price_toman"`
+	FlashSaleEndAt       *string                  `json:"flash_sale_end_at,omitempty"`
+	FlashSaleStock       int                      `json:"flash_sale_stock"`
+	FlashSaleSold        int                      `json:"flash_sale_sold"`
+	OriginalPriceToman   int64                    `json:"original_price_toman,omitempty"`
+	DiscountPercent      int                      `json:"discount_percent,omitempty"`
+	IsBestSeller         bool                     `json:"is_best_seller"`
+	IsFeatured           bool                     `json:"is_featured"`
+	RatingAverage        float64                  `json:"rating_average"`
+	SalesCount           int                      `json:"sales_count"`
+	BadgesJSON           string                   `json:"badges_json,omitempty"`
+	AvailableStock       int64                    `json:"available_stock"`
+	IsActive             bool                     `json:"is_active"`
+	GroupTag             string                   `json:"group_tag,omitempty"`
+	GroupTitleFA         string                   `json:"group_title_fa,omitempty"`
+	StockDisplayMode     string                   `json:"stock_display_mode,omitempty"`
+	StockMode            string                   `json:"stock_mode,omitempty"`
+	OutOfStockText       string                   `json:"out_of_stock_text,omitempty"`
+	Features             []string                 `json:"features,omitempty"`
+	SupplierDeliveryKind string                   `json:"supplier_delivery_kind,omitempty"`
+	SupplierWarranty     string                   `json:"supplier_warranty,omitempty"`
+	SupplierTiersJSON    string                   `json:"supplier_tiers_json,omitempty"`
+	SupplierStock        int64                    `json:"supplier_stock,omitempty"`
 }
 
 type ProductPlan struct {
@@ -1431,6 +1433,8 @@ type AdminUpdateOrderStatusRequest struct {
 }
 
 type AdminUpdateProductRequest struct {
+	Storefront *model.StorefrontOptions `json:"storefront"`
+
 	Title               *string                `json:"title"`
 	TitleFA             *string                `json:"title_fa"`
 	Slug                *string                `json:"slug"`
