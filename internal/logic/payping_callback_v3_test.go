@@ -39,6 +39,7 @@ func TestPayPingV3CallbackVerifiesAndMarksPaid(t *testing.T) {
 		t.Fatalf("svc: %v", err)
 	}
 
+	orderNo := "ANX-V3-" + uuid.New().String()[:8]
 	var verifyCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v3/pay/verify" || r.Method != http.MethodPost {
@@ -46,6 +47,14 @@ func TestPayPingV3CallbackVerifiesAndMarksPaid(t *testing.T) {
 			return
 		}
 		verifyCalls++
+		if verifyCalls == 1 {
+			w.WriteHeader(409)
+			return
+		}
+		ref := orderNo
+		if verifyCalls == 2 {
+			ref = "different"
+		}
 		var body map[string]interface{}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body["paymentCode"] != "PP-CODE-1" || body["paymentRefId"] != float64(98765) {
@@ -53,7 +62,7 @@ func TestPayPingV3CallbackVerifiesAndMarksPaid(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"amount": 150000, "cardNumber": "6037****1234", "cardHashPan": "hash",
-			"clientRefId": "ignored", "paymentRefId": 98765, "code": "PP-CODE-1",
+			"clientRefId": ref, "paymentRefId": 98765, "code": "PP-CODE-1",
 		})
 	}))
 	defer srv.Close()
@@ -71,7 +80,6 @@ func TestPayPingV3CallbackVerifiesAndMarksPaid(t *testing.T) {
 	}
 
 	orderID := uuid.New()
-	orderNo := "ANX-V3-" + uuid.New().String()[:8]
 	accessToken := "v3-token-" + uuid.New().String()
 	order := model.Order{
 		ID:                  orderID,
@@ -104,22 +112,33 @@ func TestPayPingV3CallbackVerifiesAndMarksPaid(t *testing.T) {
 	}
 
 	logic := public.NewOrderLogic(context.Background(), svcCtx)
-	detail, gotNo, err := logic.VerifyPayPingCallback(&types.PayPingCallbackRequest{
+	req := &types.PayPingCallbackRequest{
 		ClientRefID:  orderNo,
 		Token:        accessToken,
 		PaymentCode:  "PP-CODE-1",
 		PaymentRefID: 98765,
 		Amount:       150000,
 		Status:       "1",
-	})
+	}
+	for i := 0; i < 2; i++ {
+		_, _, e := logic.VerifyPayPingCallback(req)
+		var pending model.Order
+		if e == nil || db.First(&pending, "id = ?", orderID).Error != nil || pending.PaidAt != nil || pending.Status != model.OrderPendingPayment {
+			t.Fatal("unexpected approval")
+		}
+	}
+	detail, gotNo, err := logic.VerifyPayPingCallback(req)
 	if err != nil {
 		t.Fatalf("v3 callback failed: %v", err)
 	}
 	if gotNo != orderNo || detail == nil {
 		t.Fatalf("unexpected detail response: no=%s detail=%v", gotNo, detail)
 	}
-	if verifyCalls != 1 {
-		t.Fatalf("expected one verify call, got %d", verifyCalls)
+	if _, _, e := logic.VerifyPayPingCallback(req); e != nil {
+		t.Fatal(e)
+	}
+	if verifyCalls != 3 {
+		t.Fatalf("expected three verify calls, got %d", verifyCalls)
 	}
 
 	var reloaded model.Order

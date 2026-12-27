@@ -28,6 +28,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+var ErrPaymentReview = fmt.Errorf("نتیجهٔ پرداخت هنوز قطعی نیست. دوباره پرداخت نکنید و وضعیت سفارش را پیگیری کنید.")
+
 type OrderLogic struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
@@ -65,6 +67,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 	case model.PaymentMethodBalance:
 		if req.AuthCustomerID == nil {
 			return nil, xerr.NewErrMsg("جهت پرداخت از موجودی کیف پول، لطفاً ابتدا وارد حساب کاربری خود شوید")
+		}
+		if !NewPaymentLogic(l.ctx, l.svcCtx).walletAvailable() {
+			return nil, xerr.NewErrMsg("پرداخت از کیف پول فعال نیست")
 		}
 	case model.PaymentMethodPayping:
 		// validated below against the enabled PayPing gateway configuration
@@ -226,7 +231,7 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 		for _, it := range req.Items {
 			pID, err := uuid.Parse(it.ProductID)
 			if err != nil {
-				continue
+				return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "شناسه کالا معتبر نیست. شماره مجازی را از بخش شماره‌ها بخرید.")
 			}
 			qty := it.Quantity
 			if qty <= 0 {
@@ -238,6 +243,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					return nil, err
 				}
 				planPrice, planObj := resolvePlan(&prod, it.PlanID)
+				if it.PlanID != "" && planObj == nil {
+					return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "پلن انتخاب‌شده دیگر در دسترس نیست. محصول را دوباره انتخاب کنید.")
+				}
 				unitPrice, costOverride := resolveTierSellingPrice(&prod, planObj, qty, planPrice)
 				entries = append(entries, itemEntry{
 					Product:    prod,
@@ -247,6 +255,8 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					PlanID:     it.PlanID,
 					Plan:       planObj,
 				})
+			} else {
+				return nil, xerr.NewErrMsg("یکی از کالاهای سبد در دسترس نیست. سبد را به‌روز کنید.")
 			}
 		}
 	} else if req.ProductID != "" {
@@ -258,6 +268,9 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					return nil, err
 				}
 				planPrice, planObj := resolvePlan(&prod, req.PlanID)
+				if req.PlanID != "" && planObj == nil {
+					return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "پلن انتخاب‌شده دیگر در دسترس نیست. محصول را دوباره انتخاب کنید.")
+				}
 				unitPrice, costOverride := resolveTierSellingPrice(&prod, planObj, 1, planPrice)
 				entries = append(entries, itemEntry{
 					Product:    prod,
@@ -585,7 +598,14 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					customerInput = req.CustomerNotes
 				}
 
+				// Identify the exact catalog revision and the effective unit price after tiers.
+				version := fmt.Sprintf("v1:%d:%d", prod.UpdatedAt.UTC().UnixNano(), entry.PriceToman)
+				var offerID *string
+				if entry.Plan != nil {
+					offerID = &entry.Plan.ID
+				}
 				orderItems = append(orderItems, model.OrderItem{
+					OfferPlanID: offerID, PriceVersion: &version,
 					ID:                   itemID,
 					OrderID:              orderID,
 					ProductID:            prod.ID,
@@ -1034,10 +1054,12 @@ func (l *OrderLogic) CheckCartStock(req *types.CheckCartStockRequest) (*types.Ch
 	for _, it := range req.Items {
 		prodUUID, err := uuid.Parse(it.ProductID)
 		if err != nil {
+			resp.AllInStock = false
+			resp.OutOfStockItems = append(resp.OutOfStockItems, types.OutOfStockItemDTO{ProductID: it.ProductID, ProductTitle: "قلم پشتیبانی‌نشده", Reason: "شناسه کالا معتبر نیست. شماره مجازی را از بخش شماره‌ها بخرید."})
 			continue
 		}
 		var prod model.Product
-		if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ?", prodUUID).First(&prod).Error; err != nil {
+		if err := l.svcCtx.DB.WithContext(l.ctx).Where("id = ? AND is_active = ?", prodUUID, true).First(&prod).Error; err != nil {
 			resp.AllInStock = false
 			resp.OutOfStockItems = append(resp.OutOfStockItems, types.OutOfStockItemDTO{
 				ProductID:    it.ProductID,
@@ -1174,11 +1196,17 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		return nil, orderNo, xerr.NewErrMsg("کد تراکنش با سفارش مطابقت ندارد")
 	}
 
-	if order.Status == model.OrderPaid || order.Status == model.OrderCompleted {
+	if order.PaymentMethod != model.PaymentMethodPayping {
+		return nil, orderNo, fmt.Errorf("روش پرداخت سفارش معتبر نیست")
+	}
+	if order.Status == model.OrderPaid || order.Status == model.OrderCompleted || (order.PaidAt != nil && order.PaymentRefID != "") {
 		detail, _ := l.GetOrderDetail(orderNo, req.Token)
 		return detail, orderNo, nil
 	}
 
+	if order.Status != model.OrderPendingPayment {
+		return nil, orderNo, fmt.Errorf("این سفارش در انتظار پرداخت نیست")
+	}
 	statusLower := strings.ToLower(strings.TrimSpace(req.Status))
 	explicitFail := statusLower == "0" || statusLower == "cancelled" || statusLower == "canceled" || statusLower == "failed" || statusLower == "error"
 	hasIdentifier := req.PaymentRefID > 0 || (req.RefID != "" && req.RefID != "0") || callbackCode != ""
@@ -1245,21 +1273,21 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		ppClient = payment.NewClientWithConfig(ppCfg)
 	}
 
-	verifyRes, verifyStatus, verifyErr := ppClient.VerifyPayment(l.ctx, ppCfg.Token, payment.PayPingVerifyRequest{
-		PaymentRefId: paymentRefID,
-		PaymentCode:  paymentCode,
-		Amount:       order.TotalAmountToman,
+	if order.PaymentMethod != model.PaymentMethodPayping || order.PaymentAuthority == "" || order.PaymentAuthority != paymentCode {
+		return nil, orderNo, fmt.Errorf("درگاه یا کد پرداخت با سفارش یکسان نیست")
+	}
+	verifyRes, verifyStatus, verifyErr := ppClient.VerifyWithRetry(l.ctx, ppCfg.Token, payment.PayPingVerifyRequest{
+		PaymentRefId: paymentRefID, PaymentCode: paymentCode, Amount: order.TotalAmountToman,
 	})
-	if verifyErr != nil {
-		if verifyStatus == http.StatusAccepted || verifyStatus == http.StatusBadGateway || verifyStatus == http.StatusConflict {
-			verifyErr = nil
-			verifyRes = &payment.PayPingVerifyResponse{}
+	if verifyErr != nil || verifyStatus != http.StatusOK || verifyRes == nil {
+		if verifyStatus == http.StatusAccepted || verifyStatus == http.StatusBadGateway || verifyStatus == http.StatusConflict || verifyStatus == 0 || verifyStatus >= 500 {
+			return nil, orderNo, ErrPaymentReview
 		}
+		return nil, orderNo, fmt.Errorf("پرداخت نیاز به بررسی دارد. پیش از پرداخت دوباره با پشتیبانی تماس بگیرید")
 	}
-	if verifyErr != nil {
-		return nil, orderNo, fmt.Errorf("اعتبارسنجی تراکنش در درگاه پی‌پینگ تایید نشد: %v", verifyErr)
+	if verifyRes.Amount != order.TotalAmountToman || verifyRes.PaymentRefId != paymentRefID || verifyRes.ClientRefId != orderNo || verifyRes.Code != paymentCode {
+		return nil, orderNo, fmt.Errorf("اطلاعات تأیید درگاه با سفارش مطابقت ندارد")
 	}
-
 	now := time.Now()
 	refIDStr := strconv.FormatInt(paymentRefID, 10)
 	updates := map[string]interface{}{
@@ -1272,12 +1300,16 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		updates["operator_notes"] = fmt.Sprintf("کارت پرداخت: %s", verifyRes.CardNumber)
 	}
 	claim := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Order{}).
-		Where("id = ? AND status NOT IN ?", order.ID, []model.OrderStatus{model.OrderPaid, model.OrderCompleted}).
+		Where("id = ? AND status = ? AND paid_at IS NULL", order.ID, model.OrderPendingPayment).
 		Updates(updates)
 	if claim.Error != nil {
 		return nil, orderNo, xerr.NewErrCode(xerr.DatabaseError)
 	}
 	if claim.RowsAffected == 0 {
+		var current model.Order
+		if err := l.svcCtx.DB.WithContext(l.ctx).First(&current, "id = ?", order.ID).Error; err != nil || current.PaidAt == nil || current.PaymentRefID != refIDStr {
+			return nil, orderNo, ErrPaymentReview
+		}
 		detail, _ := l.GetOrderDetail(orderNo, req.Token)
 		return detail, orderNo, nil
 	}

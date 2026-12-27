@@ -293,6 +293,9 @@ func TestOrderNumberHasHighEntropySuffix(t *testing.T) {
 
 	custEntropy := model.Customer{ID: uuid.New(), Phone: "09120000103", IsActive: true, BalanceToman: 500000}
 	db.Create(&custEntropy)
+	if err := svcCtx.DB.Create(&model.Payment{Id: -1, Platform: model.PlatformBalance, Name: "wallet", Enable: true, DisplayMode: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	orderLogic := public.NewOrderLogic(ctx, svcCtx)
 	resp, err := orderLogic.CreateOrder(&types.CreateOrderRequest{
 		ProductID:      prod.ID.String(),

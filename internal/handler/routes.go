@@ -53,10 +53,10 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 	pubNotifHandler := public.NewNotificationHandler(svcCtx)
 
 	// Static media assets (public) with nosniff/sandbox headers and no directory listing
-	uploadsFS := http.FileServer(http.Dir("./uploads"))
+	uploadsFS := http.StripPrefix("/uploads", http.FileServer(http.Dir("./uploads")))
 	serveUpload := func(c *gin.Context) {
 		filePath := c.Param("filepath")
-		if strings.Contains(filePath, "..") || strings.HasSuffix(filePath, "/") {
+		if strings.Contains(filePath, "..") || strings.ContainsAny(filePath, `\:`) || strings.HasSuffix(filePath, "/") || strings.Contains(filePath, "/./") || strings.Contains(filePath, "//") {
 			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
@@ -326,6 +326,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 				// Payment Gateways Management
 				protected.GET("/payments", admHandler.ListPaymentGateways)
+				protected.POST("/payments/payping/lookup", middleware.RequireAdminRoles("super_admin"), middleware.RateLimitByIP(15, time.Minute), admHandler.LookupPayPing)
 				protected.PUT("/payments/:id", middleware.RequireAdminRoles("super_admin"), admHandler.UpdatePaymentGateway)
 
 				// SMS Gateway (SMS.ir) Settings & Testing

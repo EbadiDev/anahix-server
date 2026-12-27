@@ -29,10 +29,14 @@ type VirtualNumberLogic struct {
 }
 
 func NewVirtualNumberLogic(ctx context.Context, svcCtx *svc.ServiceContext) *VirtualNumberLogic {
+	client := svcCtx.SMSProvider
+	if client == nil {
+		client = sms.NewClient()
+	}
 	return &VirtualNumberLogic{
 		ctx:    ctx,
 		svcCtx: svcCtx,
-		client: sms.NewClient(),
+		client: client,
 	}
 }
 
@@ -260,29 +264,8 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 
 	rawProducts, err := l.client.GetProducts()
 	if err != nil || len(rawProducts) == 0 {
-		// Fallback minimal list if 5sim guest API temporarily fails
-		var fallback []types.VirtualNumberServiceItem
-		for _, slug := range popularServiceSlugs {
-			meta, ok := ServiceMeta[slug]
-			if !ok {
-				continue
-			}
-			priceUSD := 0.2
-			priceToman := int64(math.Round(priceUSD * float64(usdRate) * (1.0 + margin/100.0)))
-			priceToman = ((priceToman + 499) / 500) * 500
-			fallback = append(fallback, types.VirtualNumberServiceItem{
-				Slug:          slug,
-				Name:          meta.Name,
-				NameFA:        meta.NameFA,
-				Category:      "activation",
-				TotalQty:      100000,
-				MinPriceUSD:   priceUSD,
-				MinPriceToman: priceToman,
-				Icon:          meta.Icon,
-				IsPopular:     true,
-			})
-		}
-		return fallback, nil
+		// Never invent services, availability or prices during upstream outages.
+		return nil, xerr.NewErrMsg("دریافت فهرست شماره‌ها ممکن نشد. دوباره تلاش کنید.")
 	}
 
 	popularMap := make(map[string]int)
@@ -310,14 +293,10 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 
 		priceUSD := p.Price
 		if priceUSD <= 0 {
-			priceUSD = 0.05
+			continue
 		}
 
-		priceToman := int64(math.Round(priceUSD * float64(usdRate) * (1.0 + margin/100.0)))
-		priceToman = ((priceToman + 499) / 500) * 500
-		if priceToman < 5000 {
-			priceToman = 5000
-		}
+		priceToman := numberPrice(priceUSD, usdRate, margin)
 
 		result = append(result, types.VirtualNumberServiceItem{
 			Slug:          slug,
@@ -361,7 +340,7 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 		return nil, errors.New("سرویس انتخابی نامعتبر است")
 	}
 
-	_, _, margin, usdRate, _, defaultOp := l.getSettings()
+	_, _, margin, usdRate, _, _ := l.getSettings()
 
 	countriesMap, err := l.client.GetPrices(service)
 	if err != nil {
@@ -383,15 +362,11 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 
 		for opName, opInfo := range ops {
 			costUSD := opInfo.Cost
-			if costUSD <= 0 {
-				costUSD = 0.1
+			if costUSD <= 0 || opInfo.Count < 0 {
+				continue
 			}
 
-			priceToman := int64(math.Round(costUSD * float64(usdRate) * (1.0 + margin/100.0)))
-			priceToman = ((priceToman + 499) / 500) * 500
-			if priceToman < 5000 {
-				priceToman = 5000
-			}
+			priceToman := numberPrice(costUSD, usdRate, margin)
 
 			totalStock += opInfo.Count
 			if opInfo.Rate > bestRate {
@@ -413,18 +388,9 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 			})
 		}
 
-		if minPriceToman == math.MaxInt64 {
-			if len(opItems) > 0 {
-				minPriceToman = opItems[0].PriceToman
-				minPriceUSD = opItems[0].CostUSD
-				cheapestOp = opItems[0].Operator
-			} else {
-				minPriceToman = 15000
-				minPriceUSD = 0.15
-				cheapestOp = defaultOp
-			}
+		if len(opItems) == 0 {
+			continue
 		}
-
 		// Sort operators: stock > 0 first, then by price ascending
 		sort.Slice(opItems, func(i, j int) bool {
 			if opItems[i].Count > 0 && opItems[j].Count == 0 {
@@ -436,6 +402,11 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 			return opItems[i].PriceToman < opItems[j].PriceToman
 		})
 
+		if cheapestOp == "" {
+			minPriceToman = opItems[0].PriceToman
+			minPriceUSD = opItems[0].CostUSD
+			cheapestOp = opItems[0].Operator
+		}
 		countryNameFA := strings.Title(country)
 		countryFlag := "🌐"
 		countryCode := ""
@@ -503,31 +474,27 @@ func (l *VirtualNumberLogic) GetCatalog() ([]types.VirtualNumberCatalogItem, err
 		}
 	}
 
-	topCountries := []string{"england", "usa", "germany", "netherlands", "indonesia", "france"}
-	var catalog []types.VirtualNumberCatalogItem
-
-	for _, cCode := range topCountries {
-		cMeta, ok := CountryMeta[cCode]
-		if !ok {
-			cMeta = struct{ NameFA, Flag, Code string }{strings.Title(cCode), "🌐", ""}
+	catalog := make([]types.VirtualNumberCatalogItem, 0)
+	for _, service := range topServices {
+		if err := l.ctx.Err(); err != nil {
+			return nil, err
 		}
-		for _, s := range topServices {
-			catalog = append(catalog, types.VirtualNumberCatalogItem{
-				Service:            s.Slug,
-				ServiceNameFA:      s.NameFA,
-				Country:            cCode,
-				CountryNameFA:      cMeta.NameFA,
-				CountryFlag:        cMeta.Flag,
-				BaseCost:           s.MinPriceUSD,
-				PriceToman:         s.MinPriceToman,
-				OriginalPriceToman: int64(float64(s.MinPriceToman) * 1.25),
-				AvailableStock:     150,
-				SuccessRatePercent: 98,
-				Icon:               s.Icon,
-			})
+		countries, err := l.ListCountriesForService(service.Slug)
+		if err != nil {
+			return nil, errors.New("استعلام موجودی انجام نشد")
+		}
+		count := 0
+		for _, country := range countries {
+			if country.TotalStock <= 0 {
+				continue
+			}
+			catalog = append(catalog, types.VirtualNumberCatalogItem{Service: service.Slug, ServiceNameFA: service.NameFA, Country: country.Country, CountryNameFA: country.CountryNameFA, CountryFlag: country.CountryFlag, PriceToman: country.CheapestPriceToman, AvailableStock: country.TotalStock, SuccessRatePercent: int(country.BestRate), Icon: service.Icon})
+			count++
+			if count == 6 {
+				break
+			}
 		}
 	}
-
 	return catalog, nil
 }
 
@@ -569,6 +536,21 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		return nil, errors.New("پارامترهای انتخاب شماره مجازی نامعتبر است")
 	}
 
+	if !NewPaymentLogic(l.ctx, l.svcCtx).walletAvailable() {
+		return nil, errors.New("پرداخت از کیف پول فعال نیست")
+	}
+	prices, err := l.client.GetPrices(service)
+	if err != nil {
+		return nil, errors.New("دریافت قیمت شماره ممکن نشد")
+	}
+	offer, ok := prices[country][operator]
+	if !ok || offer.Count <= 0 || offer.Cost <= 0 {
+		return nil, errors.New("موجودی این اپراتور تأیید نشد")
+	}
+	quote := numberPrice(offer.Cost, usdRate, margin)
+	if customer.BalanceToman < quote {
+		return nil, errors.New("موجودی کیف پول کافی نیست")
+	}
 	// Call 5SIM user API to buy activation (external call outside DB tx).
 	ord5Sim, err := l.client.BuyActivation(apiKey, country, operator, service)
 	if err != nil {
@@ -577,14 +559,12 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 
 	// Calculate customer price in Toman using live 5SIM USD price
 	baseUSD := ord5Sim.Price
-	if baseUSD <= 0 {
-		baseUSD = 0.2
-	}
-	costToman := int64(math.Round(baseUSD * float64(usdRate)))
-	priceToman := int64(math.Round(float64(costToman) * (1.0 + margin/100.0)))
-	priceToman = ((priceToman + 499) / 500) * 500
-	if priceToman < 5000 {
-		priceToman = 5000
+	priceToman := numberPrice(baseUSD, usdRate, margin)
+	if baseUSD <= 0 || priceToman > quote {
+		if err := l.client.CancelOrder(apiKey, ord5Sim.ID); err != nil {
+			return nil, errors.New("تغییر قیمت و عدم تأیید لغو شماره، با پشتیبانی تماس بگیرید")
+		}
+		return nil, errors.New("قیمت شماره تغییر کرده است. دوباره انتخاب کنید")
 	}
 
 	orderID := uuid.New()
@@ -929,4 +909,8 @@ func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string
 		return errors.New("وضعیت سفارش اجازه نهایی‌سازی نمی‌دهد")
 	}
 	return nil
+}
+
+func numberPrice(cost float64, rate int64, margin float64) int64 {
+	return max(5000, int64(math.Ceil(cost*float64(rate)*(1+margin/100)/500))*500)
 }

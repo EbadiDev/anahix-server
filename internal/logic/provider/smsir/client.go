@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+
 	"net/http"
 	"os"
 	"strings"
@@ -155,26 +155,27 @@ func (c *Client) SendPattern(ctx context.Context, apiKey string, mobile string, 
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, fmt.Errorf("خطا در دریافت پاسخ از سامانه پیامک: %w", err)
 	}
 
 	var baseResp BaseResponse
 	if err := json.Unmarshal(respBody, &baseResp); err != nil {
-		return nil, fmt.Errorf("پاسخ نامعتبر از سامانه پیامک (کد وضعیت HTTP: %d): %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("پاسخ نامعتبر از سامانه پیامک (کد وضعیت HTTP: %d)", resp.StatusCode)
 	}
 
-	if baseResp.Status != 1 {
-		return nil, fmt.Errorf("خطای سامانه پیامک (کد %d): %s", baseResp.Status, baseResp.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || baseResp.Status != 1 {
+		return nil, fmt.Errorf("خطای سامانه پیامک (کد %d)", baseResp.Status)
 	}
 
 	var resultData VerifyResultData
 	if err := json.Unmarshal(baseResp.Data, &resultData); err != nil {
 		return nil, fmt.Errorf("خطا در تحلیل دیتای پیامک تایید: %w", err)
 	}
-
-	log.Printf("✅ [SMS.ir] Pattern SMS sent successfully to %s (Template: %d, MsgID: %d, Cost: %.1f)", normMobile, templateID, resultData.MessageID, resultData.Cost)
+	if resultData.MessageID <= 0 {
+		return nil, fmt.Errorf("شناسه پیامک دریافت نشد")
+	}
 	return &resultData, nil
 }
 
@@ -232,14 +233,14 @@ func (c *Client) SendBulk(ctx context.Context, apiKey string, lineNumber int64, 
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var baseResp BaseResponse
 	if err := json.Unmarshal(respBody, &baseResp); err != nil {
 		return nil, fmt.Errorf("پاسخ نامعتبر از سامانه پیامک: %s", string(respBody))
 	}
 
-	if baseResp.Status != 1 {
-		return nil, fmt.Errorf("خطای سامانه پیامک (%d): %s", baseResp.Status, baseResp.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || baseResp.Status != 1 {
+		return nil, fmt.Errorf("خطای سامانه پیامک (%d)", baseResp.Status)
 	}
 
 	var bulkData BulkResultData
@@ -270,14 +271,14 @@ func (c *Client) GetCredit(ctx context.Context, apiKey string) (float64, error) 
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var baseResp BaseResponse
 	if err := json.Unmarshal(respBody, &baseResp); err != nil {
 		return 0, fmt.Errorf("پاسخ نامعتبر از سامانه پیامک: %s", string(respBody))
 	}
 
-	if baseResp.Status != 1 {
-		return 0, fmt.Errorf("خطای سامانه پیامک (%d): %s", baseResp.Status, baseResp.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || baseResp.Status != 1 {
+		return 0, fmt.Errorf("خطای سامانه پیامک (%d)", baseResp.Status)
 	}
 
 	var credit float64
@@ -308,14 +309,14 @@ func (c *Client) GetLines(ctx context.Context, apiKey string) ([]int64, error) {
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var baseResp BaseResponse
 	if err := json.Unmarshal(respBody, &baseResp); err != nil {
 		return nil, err
 	}
 
-	if baseResp.Status != 1 {
-		return nil, fmt.Errorf("خطای SMS.ir (%d): %s", baseResp.Status, baseResp.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || baseResp.Status != 1 {
+		return nil, fmt.Errorf("خطای SMS.ir (%d)", baseResp.Status)
 	}
 
 	var lines []int64

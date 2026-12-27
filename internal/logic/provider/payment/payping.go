@@ -76,7 +76,7 @@ func NewClientWithConfig(cfg PayPingConfig) *PayPingClient {
 	}
 
 	return &PayPingClient{
-		httpClient: &http.Client{Transport: transport, Timeout: 15 * time.Second},
+		httpClient: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		baseURL:    endpoint,
 	}
 }
@@ -149,7 +149,7 @@ func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req Pa
 
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return "", "", fmt.Errorf("پاسخ ناموفق پی‌پینگ (%d): %s", resp.StatusCode, string(bodyBytes))
+		return "", "", fmt.Errorf("پاسخ ناموفق پی‌پینگ (%d)", resp.StatusCode)
 	}
 
 	var resData PayPingCreateResponse
@@ -162,9 +162,7 @@ func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req Pa
 	return resData.PaymentCode, resData.Url, nil
 }
 
-// VerifyPayment verifies a v3 payment with PayPing. It returns the parsed
-// response and the raw HTTP status so callers can treat 202/502 (processing)
-// and 409 (already verified, code 110) as acceptable idempotent outcomes.
+// VerifyPayment requires an explicit successful verification response.
 func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req PayPingVerifyRequest) (*PayPingVerifyResponse, int, error) {
 	token = strings.Trim(strings.TrimSpace(token), "\"'")
 	if token == "" {
@@ -199,7 +197,7 @@ func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req Pay
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	status := resp.StatusCode
 	if status != http.StatusOK {
-		return nil, status, fmt.Errorf("تایید پرداخت توسط پی‌پینگ انجام نشد (%d): %s", status, string(bodyBytes))
+		return nil, status, fmt.Errorf("تایید پرداخت توسط پی‌پینگ انجام نشد (%d)", status)
 	}
 
 	var verifyRes PayPingVerifyResponse
@@ -207,4 +205,19 @@ func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req Pay
 		return nil, status, fmt.Errorf("خطا در پردازش پاسخ تایید پی‌پینگ: %w", err)
 	}
 	return &verifyRes, status, nil
+}
+
+// VerifyWithRetry repeats verification only, never the payment request.
+func (c *PayPingClient) VerifyWithRetry(ctx context.Context, token string, req PayPingVerifyRequest) (*PayPingVerifyResponse, int, error) {
+	for attempt := 0; ; attempt++ {
+		result, status, err := c.VerifyPayment(ctx, token, req)
+		if attempt >= 2 || (status != http.StatusAccepted && status != http.StatusBadGateway) {
+			return result, status, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, status, ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * time.Second):
+		}
+	}
 }

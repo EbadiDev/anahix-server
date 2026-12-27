@@ -31,12 +31,22 @@ func TestStorefrontUpgrade(t *testing.T) {
 	if err := db.Table(table).Create(&legacy{ID: "old"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	orders := db.NamingStrategy.TableName("OrderItem")
+	if err := db.Table(orders).AutoMigrate(&legacy{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Table(orders).Create(&legacy{ID: "old"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		if err := RunSchemaMigrations(db); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var count int64
+	if err := db.Table(orders).Where("id = ? AND offer_plan_id IS NULL AND price_version IS NULL", "old").Count(&count).Error; err != nil || count != 1 {
+		t.Fatal("lost legacy offer", err)
+	}
 	if err := db.Table(table).Where("id = ? AND storefront IS NULL", "old").Count(&count).Error; err != nil || count != 1 {
 		t.Fatal(err, count)
 	}

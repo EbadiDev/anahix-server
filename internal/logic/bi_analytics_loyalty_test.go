@@ -93,6 +93,9 @@ func TestBIAnalyticsAndLoyaltySystem(t *testing.T) {
 	svcCtx.DB.Create(&cust)
 
 	// 4. Test Order Creation with Automatic Loyalty Discount
+	if err := svcCtx.DB.Create(&model.Payment{Id: -1, Platform: model.PlatformBalance, Name: "wallet", Enable: true, DisplayMode: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	orderLogic := public.NewOrderLogic(ctx, svcCtx)
 	createReq := types.CreateOrderRequest{
 		ProductID:      prod1ID.String(),

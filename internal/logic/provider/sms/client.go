@@ -101,17 +101,14 @@ func (c *Client) GetProducts() (map[string]ProductRawInfo, error) {
 	url := fmt.Sprintf("%s/guest/products/any/any", c.baseURL)
 	resp, err := c.httpClient.Get(url)
 	if err != nil {
-		c.mu.RLock()
-		if len(c.productCache) > 0 {
-			defer c.mu.RUnlock()
-			return c.productCache, nil
-		}
-		c.mu.RUnlock()
 		return nil, fmt.Errorf("خطا در ارتباط با زیرساخت شماره‌های مجازی: %w", err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("فهرست شماره‌ها در دسترس نیست")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -146,17 +143,14 @@ func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInf
 	url := fmt.Sprintf("%s/guest/prices?product=%s", c.baseURL, url.QueryEscape(product))
 	resp, err := c.httpClient.Get(url)
 	if err != nil {
-		c.mu.RLock()
-		if cached, ok := c.priceCache[product]; ok {
-			defer c.mu.RUnlock()
-			return cached, nil
-		}
-		c.mu.RUnlock()
 		return nil, fmt.Errorf("خطا در استعلام اطلاعات سرویس %s: %w", product, err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New("فهرست شماره‌ها در دسترس نیست")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +162,7 @@ func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInf
 
 	countriesMap := fullResult[product]
 	if countriesMap == nil {
-		countriesMap = make(map[string]map[string]OperatorRawInfo)
+		return map[string]map[string]OperatorRawInfo{}, nil
 	}
 
 	c.mu.Lock()

@@ -14,6 +14,32 @@ import (
 	"github.com/google/uuid"
 )
 
+// publicPlans is shared by both catalog routes, including legacy plans_json.
+func publicPlans(raw string) []types.ProductPlan {
+	var plans []types.ProductPlan
+	if json.Unmarshal([]byte(raw), &plans) != nil {
+		return nil
+	}
+	for i := range plans {
+		plans[i].BaseCostUSD = 0
+		plans[i].ExternalProvider = ""
+		plans[i].ExternalProductID = 0
+		plans[i].ExternalProductIDStr = ""
+	}
+	return plans
+}
+
+func publicTiers(raw string) string {
+	var tiers []struct {
+		Min int `json:"min"`
+	}
+	if json.Unmarshal([]byte(raw), &tiers) != nil || len(tiers) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(tiers)
+	return string(b)
+}
+
 type CatalogLogic struct {
 	ctx    context.Context
 	svcCtx *svc.ServiceContext
@@ -116,19 +142,10 @@ func (l *CatalogLogic) ListProducts(search string, page, pageSize int) ([]types.
 			origPrice = p.PriceToman
 		}
 
-		var plans []types.ProductPlan
-		if json.Unmarshal([]byte(p.PlansJSON), &plans) != nil {
-			plans = nil
-		}
-		for j := range plans {
-			plans[j].BaseCostUSD = 0
-			plans[j].ExternalProvider = ""
-			plans[j].ExternalProductID = 0
-			plans[j].ExternalProductIDStr = ""
-		}
+		plans := publicPlans(p.PlansJSON)
 		result[i] = types.ProductListItem{
 			CatalogPlans:         plans,
-			Storefront:           p.Storefront,
+			Storefront:           types.NewPublicStorefront(p.Storefront),
 			ID:                   p.ID.String(),
 			Title:                p.Title,
 			TitleFA:              p.TitleFA,
@@ -144,7 +161,7 @@ func (l *CatalogLogic) ListProducts(search string, page, pageSize int) ([]types.
 			DeliveryMethodText:   p.DeliveryMethodText,
 			SupplierDeliveryKind: p.SupplierDeliveryKind,
 			SupplierWarranty:     p.SupplierWarranty,
-			SupplierTiersJSON:    p.SupplierTiersJSON,
+			SupplierTiersJSON:    publicTiers(p.SupplierTiersJSON),
 			SupplierStock:        p.SupplierStock,
 			IconURL:              p.IconURL,
 			BannerURL:            p.BannerURL,
@@ -218,9 +235,11 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 	}
 
 	// 2. Plans / Variants - Only return plans configured in database (never synthesize fake variants)
-	var plans []types.ProductPlan
-	if p.PlansJSON != "" {
-		_ = json.Unmarshal([]byte(p.PlansJSON), &plans)
+	plans := publicPlans(p.PlansJSON)
+	var plansJSON string
+	if len(plans) > 0 {
+		encoded, _ := json.Marshal(plans)
+		plansJSON = string(encoded)
 	}
 
 	// 3. Comparison Table - Only return if configured by admin
@@ -283,7 +302,7 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 	detail := &types.ProductDetail{
 
 		ProductListItem: types.ProductListItem{
-			Storefront:           p.Storefront,
+			Storefront:           types.NewPublicStorefront(p.Storefront),
 			ID:                   p.ID.String(),
 			Title:                p.Title,
 			TitleFA:              p.TitleFA,
@@ -299,7 +318,7 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 			DeliveryMethodText:   p.DeliveryMethodText,
 			SupplierDeliveryKind: p.SupplierDeliveryKind,
 			SupplierWarranty:     p.SupplierWarranty,
-			SupplierTiersJSON:    p.SupplierTiersJSON,
+			SupplierTiersJSON:    publicTiers(p.SupplierTiersJSON),
 			SupplierStock:        p.SupplierStock,
 			IconURL:              p.IconURL,
 			BannerURL:            p.BannerURL,
@@ -343,7 +362,7 @@ func (l *CatalogLogic) GetProductDetail(slug string) (*types.ProductDetail, erro
 		MetaTitle:       p.MetaTitle,
 		MetaDescription: p.MetaDescription,
 		OgImageURL:      p.OgImageURL,
-		PlansJSON:       p.PlansJSON,
+		PlansJSON:       plansJSON,
 		ComparisonJSON:  p.ComparisonJSON,
 		GuideJSON:       p.GuideJSON,
 		FaqJSON:         p.FaqJSON,

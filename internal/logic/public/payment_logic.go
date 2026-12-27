@@ -78,3 +78,9 @@ func payPingConfigured(configJSON string) bool {
 	token, _ := cfg["token"].(string)
 	return strings.TrimSpace(token) != ""
 }
+
+func (l *PaymentLogic) walletAvailable() bool {
+	var count int64
+	err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Payment{}).Where("platform = ? AND enable = ? AND display_mode NOT IN ?", model.PlatformBalance, true, []string{"hidden", "disabled_visible"}).Count(&count).Error
+	return err == nil && count > 0
+}

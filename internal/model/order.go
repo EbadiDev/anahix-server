@@ -110,6 +110,9 @@ func (o *Order) BeforeCreate(tx *gorm.DB) error {
 }
 
 type OrderItem struct {
+	// Order-time offer snapshot. Legacy rows remain NULL, and source_key is internal.
+	OfferPlanID     *string    `gorm:"type:text" json:"-"`
+	PriceVersion    *string    `gorm:"size:96" json:"-"`
 	ID              uuid.UUID  `gorm:"type:varchar(36);primaryKey" json:"id"`
 	OrderID         uuid.UUID  `gorm:"type:varchar(36);not null;index" json:"order_id"`
 	ProductID       uuid.UUID  `gorm:"type:varchar(36);not null;index" json:"product_id"`

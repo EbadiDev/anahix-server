@@ -87,6 +87,22 @@ func RunSchemaMigrations(db *gorm.DB) error {
 				return tx.Migrator().AddColumn(&model.Product{}, "Storefront")
 			},
 		},
+		{
+			Version: "0006", Name: "order_item_offer_snapshot",
+			Up: func(tx *gorm.DB) error {
+				return tx.Transaction(func(db *gorm.DB) error {
+					m := db.Migrator()
+					for _, field := range []string{"OfferPlanID", "PriceVersion"} {
+						if !m.HasColumn(&model.OrderItem{}, field) {
+							if err := m.AddColumn(&model.OrderItem{}, field); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				})
+			},
+		},
 	}
 
 	for _, step := range steps {

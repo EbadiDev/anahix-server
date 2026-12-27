@@ -233,7 +233,7 @@ func (h *PublicHandler) VerifyPayPingCallback(c *gin.Context) {
 		}
 	}
 	if req.Token == "" {
-		req.Token = c.Query("token")
+		req.Token = c.GetHeader("X-Order-Token")
 	}
 
 	l := public.NewOrderLogic(c.Request.Context(), h.svcCtx)
@@ -241,6 +241,16 @@ func (h *PublicHandler) VerifyPayPingCallback(c *gin.Context) {
 
 	// If browser redirect request, send directly to /track page
 	isJSON := strings.Contains(c.GetHeader("Accept"), "application/json") || c.Query("format") == "json"
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	if err == public.ErrPaymentReview {
+		if isJSON {
+			c.JSON(http.StatusAccepted, gin.H{"code": 202, "msg": err.Error()})
+		} else {
+			c.Redirect(http.StatusFound, "/track?payment_status=pending&order_no="+url.QueryEscape(orderNo))
+		}
+		return
+	}
 	if !isJSON {
 		if err != nil {
 			c.Redirect(http.StatusFound, fmt.Sprintf("/track?order_no=%s&payment_status=failed&msg=%s", orderNo, url.QueryEscape(err.Error())))

@@ -123,7 +123,8 @@ func runServer() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	router := gin.Default()
+	router := gin.New()
+	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), gin.Recovery())
 	_ = router.SetTrustedProxies(nil)
 	handler.RegisterRoutes(router, svcCtx)
 

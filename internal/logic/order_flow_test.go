@@ -2,6 +2,7 @@ package logic_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/EbadiDev/anahix-server/internal/config"
@@ -37,6 +38,10 @@ func setupTestContext(t *testing.T) *svc.ServiceContext {
 
 func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	svcCtx := setupTestContext(t)
+	if err := svcCtx.DB.Create(&model.Payment{Id: -1, Platform: model.PlatformBalance, Name: "wallet", Enable: true, DisplayMode: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	ctx := context.Background()
 
 	// 1. Create Instant Delivery Product (Gemini 18m)
@@ -95,6 +100,9 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	c2 := mkCustomer("09122222222")
 	c3 := mkCustomer("09123333333")
 	publicOrderLogic := public.NewOrderLogic(ctx, svcCtx)
+	if _, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{ProductID: prodID.String(), CustomerPhone: c1.Phone, AuthCustomerID: &c1.ID, PaymentMethod: "balance", PlanID: "missing"}); err == nil {
+		t.Fatal("missing plan accepted")
+	}
 	order1, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
 		ProductID:      prodID.String(),
 		CustomerPhone:  c1.Phone,
@@ -103,6 +111,10 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Customer 1 order failed: %v", err)
+	}
+	var snapshot model.OrderItem
+	if err := svcCtx.DB.First(&snapshot, "order_id = ?", order1.OrderID).Error; err != nil || snapshot.PriceVersion == nil || snapshot.UnitPriceToman != 1450000 {
+		t.Fatal("missing order price snapshot", err)
 	}
 	if order1.TotalAmountToman != 1450000 {
 		t.Fatalf("Expected price 1450000, got %d", order1.TotalAmountToman)
@@ -163,6 +175,10 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 
 func TestModeCOnAccountUpgradeAndTwoFactorHandshake(t *testing.T) {
 	svcCtx := setupTestContext(t)
+	if err := svcCtx.DB.Create(&model.Payment{Id: -1, Platform: model.PlatformBalance, Name: "wallet", Enable: true, DisplayMode: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	ctx := context.Background()
 
 	// 1. Create Timed Personal Upgrade Product (ChatGPT Plus)
@@ -306,5 +322,17 @@ func TestPaymentMethodsListWithBalanceDefault(t *testing.T) {
 	// Verify Balance is the default first method with ID = -1
 	if methods[0].ID != -1 || methods[0].Platform != "balance" {
 		t.Fatalf("Expected first payment method to be Balance (-1), got ID %d, platform %s", methods[0].ID, methods[0].Platform)
+	}
+}
+
+func TestDisabledWalletRejectsCheckout(t *testing.T) {
+	svcCtx := setupTestContext(t)
+	if err := svcCtx.DB.Create(&model.Payment{Id: -1, Platform: model.PlatformBalance, Name: "wallet", Enable: false}).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	_, err := public.NewOrderLogic(context.Background(), svcCtx).CreateOrder(&types.CreateOrderRequest{AuthCustomerID: &id, PaymentMethod: "balance"})
+	if err == nil || !strings.Contains(err.Error(), "کیف پول") {
+		t.Fatalf("expected wallet denial, got %v", err)
 	}
 }

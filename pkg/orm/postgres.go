@@ -2,6 +2,7 @@ package orm
 
 import (
 	"fmt"
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/EbadiDev/anahix-server/internal/config"
@@ -126,7 +127,7 @@ func InitLocalSQLite(filePath string) (*gorm.DB, error) {
 
 // InitTestDB initializes an isolated in-memory SQLite database for unit testing
 func InitTestDB() (*gorm.DB, error) {
-	db, err := gorm.Open(sqlite.Open("file::memory:?cache=shared"), &gorm.Config{
+	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
