@@ -914,14 +914,26 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 			Description:   fmt.Sprintf("خرید سفارش #%s از فروشگاه", createdOrder.OrderNumber),
 			ReturnUrl:     returnURL,
 			ClientRefId:   createdOrder.OrderNumber,
-			IsReversible:  false,
+			IsReversible:  payPingCfg.Reversible,
+			IsBlocked:     payPingCfg.Blocked,
 		})
-		if ppErr == nil && gotoURL != "" {
-			paymentURL = gotoURL
-			if code != "" {
-				_ = l.svcCtx.DB.WithContext(l.ctx).Model(&createdOrder).Update("payment_authority", code).Error
+		if ppErr != nil || gotoURL == "" || code == "" {
+			_ = l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+				res := tx.Model(&model.Order{}).
+					Where("id = ? AND status = ?", createdOrder.ID, model.OrderPendingPayment).
+					Updates(map[string]interface{}{"status": model.OrderCancelled, "updated_at": time.Now()})
+				if res.Error == nil && res.RowsAffected > 0 {
+					_ = l.releaseOrderReservations(tx, createdOrder.ID)
+				}
+				return nil
+			})
+			if ppErr != nil {
+				log.Printf("⚠️ [PayPing] create payment failed for order %s: %v", createdOrder.OrderNumber, ppErr)
 			}
+			return nil, xerr.NewErrMsg("ایجاد پرداخت در درگاه پی‌پینگ ناموفق بود. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید")
 		}
+		paymentURL = gotoURL
+		_ = l.svcCtx.DB.WithContext(l.ctx).Model(&createdOrder).Update("payment_authority", code).Error
 	}
 
 	return &types.CreateOrderResponse{

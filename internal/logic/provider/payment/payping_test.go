@@ -70,3 +70,41 @@ func TestPayPingV3SimulatedRefIsNotBypassed(t *testing.T) {
 		t.Fatalf("expected gateway to be called once, got %d", hits)
 	}
 }
+
+func TestPayPingV3VerifyAlreadyVerified409Code110(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"status":409,"title":"ConflictException","metaData":{"code":110,"message":{"Amount":95000,"CardNumber":"6037****1234","CardHashPan":"hash","ClientRefId":"ORD-1","PaymentRefId":777,"Code":"PC-1","PayedDate":"2026-12-29 10:00:00Z","GatewayAmount":95000}}}`))
+	}))
+	defer srv.Close()
+	c := NewClientWithConfig(PayPingConfig{Endpoint: srv.URL})
+	res, status, err := c.VerifyPayment(context.Background(), "real-token", PayPingVerifyRequest{
+		Amount: 95000, PaymentRefId: 777, PaymentCode: "PC-1",
+	})
+	if err != nil || status != http.StatusOK || res == nil {
+		t.Fatalf("expected already-verified 409/110 as success: res=%+v status=%d err=%v", res, status, err)
+	}
+	if res.Amount != 95000 || res.PaymentRefId != 777 || res.ClientRefId != "ORD-1" || res.Code != "PC-1" || res.CardNumber != "6037****1234" {
+		t.Fatalf("unexpected mapped verify response: %+v", res)
+	}
+}
+
+func TestPayPingV3ReversePayment(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v3/pay/reverse", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer real-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"amount":95000,"clientRefId":"ORD-1","paymentRefId":777,"code":"PC-1","gatewayAmount":95000,"reversedDate":"2026-12-29 10:05:00Z"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := NewClientWithConfig(PayPingConfig{Endpoint: srv.URL})
+	res, err := c.ReversePayment(context.Background(), "real-token", PayPingReverseRequest{PaymentRefId: 777, PaymentCode: "PC-1"})
+	if err != nil || res == nil || res.Code != "PC-1" || res.GatewayAmount != 95000 || res.ReversedDate == "" {
+		t.Fatalf("ReversePayment failed: res=%+v err=%v", res, err)
+	}
+}

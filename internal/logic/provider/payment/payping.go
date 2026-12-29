@@ -19,10 +19,12 @@ const DefaultPayPingEndpoint = "https://api.payping.ir"
 
 // PayPingConfig is the JSON stored in Payment.Config for the PayPing gateway.
 type PayPingConfig struct {
-	Token    string `json:"token"`
-	Endpoint string `json:"endpoint,omitempty"`
-	Proxy    string `json:"proxy,omitempty"`
-	Sandbox  bool   `json:"sandbox,omitempty"`
+	Token      string `json:"token"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	Proxy      string `json:"proxy,omitempty"`
+	Sandbox    bool   `json:"sandbox,omitempty"`
+	Reversible bool   `json:"reversible,omitempty"`
+	Blocked    bool   `json:"blocked,omitempty"`
 }
 
 func ParsePayPingConfig(raw string) PayPingConfig {
@@ -90,6 +92,7 @@ type PayPingCreateRequest struct {
 	ReturnUrl     string `json:"returnUrl,omitempty"`
 	ClientRefId   string `json:"clientRefId,omitempty"`
 	IsReversible  bool   `json:"isReversible"`
+	IsBlocked     bool   `json:"IsBlocked,omitempty"`
 }
 
 type PayPingCreateResponse struct {
@@ -99,6 +102,7 @@ type PayPingCreateResponse struct {
 	PayerWage     int64  `json:"payerWage"`
 	BusinessWage  int64  `json:"businessWage"`
 	GatewayAmount int64  `json:"gatewayAmount"`
+	PayPingVAT    int64  `json:"paypingVat,omitempty"`
 }
 
 // PayPing v3 verify request/response
@@ -109,16 +113,18 @@ type PayPingVerifyRequest struct {
 }
 
 type PayPingVerifyResponse struct {
-	Amount        int64  `json:"amount"`
-	CardNumber    string `json:"cardNumber,omitempty"`
-	CardHashPan   string `json:"cardHashPan,omitempty"`
-	ClientRefId   string `json:"clientRefId,omitempty"`
-	PaymentRefId  int64  `json:"paymentRefId,omitempty"`
-	Code          string `json:"code,omitempty"`
-	PayedDate     string `json:"payedDate,omitempty"`
-	PayerWage     int64  `json:"payerWage,omitempty"`
-	BusinessWage  int64  `json:"businessWage,omitempty"`
-	GatewayAmount int64  `json:"gatewayAmount,omitempty"`
+	Amount             int64           `json:"amount"`
+	CardNumber         string          `json:"cardNumber,omitempty"`
+	CardHashPan        string          `json:"cardHashPan,omitempty"`
+	ClientRefId        string          `json:"clientRefId,omitempty"`
+	PaymentRefId       int64           `json:"paymentRefId,omitempty"`
+	Code               string          `json:"code,omitempty"`
+	PayedDate          string          `json:"payedDate,omitempty"`
+	PayerWage          int64           `json:"payerWage,omitempty"`
+	BusinessWage       int64           `json:"businessWage,omitempty"`
+	GatewayAmount      int64           `json:"gatewayAmount,omitempty"`
+	PayPingVAT         int64           `json:"paypingVat,omitempty"`
+	SharedPaymentItems json.RawMessage `json:"sharedPaymentItems,omitempty"`
 }
 
 // RequestPayment creates a PayPing v3 payment and returns (paymentCode, redirectURL, err).
@@ -162,6 +168,61 @@ func (c *PayPingClient) RequestPayment(ctx context.Context, token string, req Pa
 	return resData.PaymentCode, resData.Url, nil
 }
 
+// PayPing v3 reverse request/response (POST /v3/pay/reverse).
+type PayPingReverseRequest struct {
+	PaymentRefId int64  `json:"paymentRefId"`
+	PaymentCode  string `json:"paymentCode"`
+}
+
+type PayPingReverseResponse struct {
+	Amount             int64           `json:"amount,omitempty"`
+	ClientRefId        string          `json:"clientRefId,omitempty"`
+	PaymentRefId       int64           `json:"paymentRefId,omitempty"`
+	Code               string          `json:"code,omitempty"`
+	PayerWage          int64           `json:"payerWage,omitempty"`
+	GatewayAmount      int64           `json:"gatewayAmount,omitempty"`
+	ReversedDate       string          `json:"reversedDate,omitempty"`
+	SharedPaymentItems json.RawMessage `json:"sharedPaymentItems,omitempty"`
+}
+
+// ReversePayment requests a refund/reversal to the payer's card.
+// PayPing allows reversal only when isReversible=true was set on creation and
+// within 30 minutes after successful verification.
+func (c *PayPingClient) ReversePayment(ctx context.Context, token string, req PayPingReverseRequest) (*PayPingReverseResponse, error) {
+	token = strings.Trim(strings.TrimSpace(token), "\"'")
+	if token == "" {
+		return nil, fmt.Errorf("درگاه پرداخت پی‌پینگ پیکربندی نشده است (توکن خالی است)")
+	}
+	if req.PaymentRefId <= 0 || strings.TrimSpace(req.PaymentCode) == "" {
+		return nil, fmt.Errorf("اطلاعات بازگشت وجه پی‌پینگ کامل نیست")
+	}
+	reqBody, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("خطا در سریال‌سازی درخواست بازگشت وجه: %w", err)
+	}
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/v3/pay/reverse"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("خطا در ساخت درخواست بازگشت وجه: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("عدم ارتباط با درگاه پی‌پینگ: %w", err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("بازگشت وجه پی‌پینگ انجام نشد (%d)", resp.StatusCode)
+	}
+	var out PayPingReverseResponse
+	if err := json.Unmarshal(bodyBytes, &out); err != nil {
+		return nil, fmt.Errorf("خطا در پردازش پاسخ بازگشت وجه پی‌پینگ: %w", err)
+	}
+	return &out, nil
+}
+
 // VerifyPayment requires an explicit successful verification response.
 func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req PayPingVerifyRequest) (*PayPingVerifyResponse, int, error) {
 	token = strings.Trim(strings.TrimSpace(token), "\"'")
@@ -196,6 +257,22 @@ func (c *PayPingClient) VerifyPayment(ctx context.Context, token string, req Pay
 
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	status := resp.StatusCode
+	if status == http.StatusConflict {
+		// PayPing v3: HTTP 409 with metaData.code == 110 means the payment was
+		// already verified and returns the verified transaction in metaData.message.
+		var conflict struct {
+			MetaData struct {
+				Code    int             `json:"code"`
+				Message json.RawMessage `json:"message"`
+			} `json:"metaData"`
+		}
+		if json.Unmarshal(bodyBytes, &conflict) == nil && conflict.MetaData.Code == 110 && len(conflict.MetaData.Message) > 0 {
+			var verifyRes PayPingVerifyResponse
+			if err := json.Unmarshal(conflict.MetaData.Message, &verifyRes); err == nil && verifyRes.Amount > 0 {
+				return &verifyRes, http.StatusOK, nil
+			}
+		}
+	}
 	if status != http.StatusOK {
 		return nil, status, fmt.Errorf("تایید پرداخت توسط پی‌پینگ انجام نشد (%d)", status)
 	}
