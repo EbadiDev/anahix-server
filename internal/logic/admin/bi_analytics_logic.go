@@ -462,7 +462,7 @@ func (l *BIAnalyticsLogic) GetOverview(req *types.AdminBIOverviewRequest) (*type
 func (l *BIAnalyticsLogic) getEffectiveUSDRate() float64 {
 	var setting model.SystemSetting
 	err := l.svcCtx.DB.WithContext(l.ctx).
-		Where("category = ? AND key = ?", "fivesim", "fivesim_usd_rate").
+		Where("category = ? AND `key` = ?", "fivesim", "fivesim_usd_rate").
 		First(&setting).Error
 	if err == nil && setting.Value != "" {
 		if rate, parseErr := strconv.ParseFloat(setting.Value, 64); parseErr == nil && rate > 0 {

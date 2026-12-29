@@ -133,6 +133,11 @@ func InitTestDB() (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
+	// SQLite shared-cache connections deadlock when concurrent goroutines open
+	// write transactions on multiple pool connections; serialize tests.
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
 
 	if err := AutoMigrate(db); err != nil {
 		return nil, err

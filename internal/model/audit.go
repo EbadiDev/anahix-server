@@ -20,12 +20,12 @@ const (
 type TransactionType string
 
 const (
-	TxTypeStoreOrder          TransactionType = "store_order"
-	TxTypeVirtualNumber       TransactionType = "virtual_number"
-	TxTypeDeposit             TransactionType = "deposit"
-	TxTypeRefund              TransactionType = "refund"
-	TxTypeAdminAdjustment     TransactionType = "admin_adjustment"
-	TxTypeReferralCommission  TransactionType = "referral_commission"
+	TxTypeStoreOrder         TransactionType = "store_order"
+	TxTypeVirtualNumber      TransactionType = "virtual_number"
+	TxTypeDeposit            TransactionType = "deposit"
+	TxTypeRefund             TransactionType = "refund"
+	TxTypeAdminAdjustment    TransactionType = "admin_adjustment"
+	TxTypeReferralCommission TransactionType = "referral_commission"
 )
 
 // Transaction represents a financial or digital asset transaction record
@@ -45,7 +45,7 @@ type Transaction struct {
 	ExternalProvider  string            `gorm:"size:50" json:"external_provider,omitempty"`
 	Status            TransactionStatus `gorm:"size:24;not null;default:'SUCCESS';index" json:"status"`
 	Description       string            `gorm:"type:text" json:"description"`
-	Metadata          string            `gorm:"type:text;default:'{}'" json:"metadata"` // JSON metadata
+	Metadata          string            `gorm:"type:text" json:"metadata"` // JSON metadata
 	CreatedAt         time.Time         `gorm:"index" json:"created_at"`
 	UpdatedAt         time.Time         `json:"updated_at"`
 	DeletedAt         gorm.DeletedAt    `gorm:"index" json:"-"`
@@ -71,7 +71,7 @@ type AdminActionLog struct {
 	Resource      string         `gorm:"size:60;not null;index" json:"resource"`
 	ResourceID    string         `gorm:"size:120;index" json:"resource_id,omitempty"`
 	Description   string         `gorm:"type:text;not null" json:"description"`
-	Details       string         `gorm:"type:text;default:'{}'" json:"details"` // JSON payload / changes diff
+	Details       string         `gorm:"type:text" json:"details"` // JSON payload / changes diff
 	IPAddress     string         `gorm:"size:64" json:"ip_address"`
 	UserAgent     string         `gorm:"size:255" json:"user_agent"`
 	CreatedAt     time.Time      `gorm:"index" json:"created_at"`

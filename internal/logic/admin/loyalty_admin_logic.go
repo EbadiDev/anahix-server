@@ -270,7 +270,7 @@ func (l *LoyaltyAdminLogic) GetLoyaltySettings() (map[string]string, error) {
 func (l *LoyaltyAdminLogic) UpdateLoyaltySettings(settings map[string]string) error {
 	for k, v := range settings {
 		var s model.SystemSetting
-		err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", k).First(&s).Error
+		err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", k).First(&s).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			s = model.SystemSetting{
 				Category: "loyalty",

@@ -74,6 +74,12 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 	})
 
 	api := r.Group("/api/v1")
+	api.Use(func(c *gin.Context) {
+		// API responses are dynamic (auth/stock/orders); never let CDNs cache them.
+		c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
+		c.Header("Pragma", "no-cache")
+		c.Next()
+	})
 	{
 		// Customer Authentication (SMS.ir OTP & Multi-Method)
 		api.GET("/init/status", pubHandler.InitStatus)

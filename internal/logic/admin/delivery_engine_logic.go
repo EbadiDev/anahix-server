@@ -54,12 +54,12 @@ func (l *DeliveryEngineLogic) GetInstantDeliverySettings() (*types.InstantDelive
 	// Resolve exchange rate using SwapWallet Dual-Priority Engine
 	ratePriority := "manual"
 	var vnSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
 		ratePriority = vnSetting.Value
 	}
 	var usdRateSetting model.SystemSetting
 	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
 		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
 			usdRate = val
 		}
@@ -128,14 +128,14 @@ func (l *DeliveryEngineLogic) ListProviderCatalog() ([]types.ProviderCatalogItem
 	// Resolve exchange rate
 	var usdRateSetting model.SystemSetting
 	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
 		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
 			usdRate = val
 		}
 	}
 	var vnSetting model.SystemSetting
 	ratePriority := "manual"
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
 		ratePriority = vnSetting.Value
 	}
 	effectiveRate, _, _ := exchangerate.GetDefaultClient().ResolveRate(ratePriority, usdRate)
@@ -454,12 +454,12 @@ func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSett
 func (l *DeliveryEngineLogic) getEffectiveRate() int64 {
 	ratePriority := "manual"
 	var vnSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
 		ratePriority = vnSetting.Value
 	}
 	var usdRateSetting model.SystemSetting
 	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("key IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
 		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
 			usdRate = val
 		}

@@ -372,7 +372,7 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 
 	var loyaltySetting model.SystemSetting
 	loyaltyActive := true
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", "loyalty_enabled").First(&loyaltySetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", "loyalty_enabled").First(&loyaltySetting).Error; err == nil {
 		val := strings.ToLower(strings.TrimSpace(loyaltySetting.Value))
 		if val == "false" || val == "disabled" || val == "coming_soon" {
 			loyaltyActive = false

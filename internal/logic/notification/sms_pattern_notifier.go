@@ -263,7 +263,7 @@ func (n *SMSPatternNotifier) NotifyRestock(ctx context.Context, productID string
 
 		brandName := "پلی شاپ"
 		var brandSetting model.SystemSetting
-		if err := n.svcCtx.DB.WithContext(bgCtx).Where("key = ?", "site_name_fa").First(&brandSetting).Error; err == nil && brandSetting.Value != "" {
+		if err := n.svcCtx.DB.WithContext(bgCtx).Where("`key` = ?", "site_name_fa").First(&brandSetting).Error; err == nil && brandSetting.Value != "" {
 			brandName = brandSetting.Value
 		}
 

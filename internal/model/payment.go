@@ -23,7 +23,7 @@ type Payment struct {
 	NameFA      string          `gorm:"size:100;not null" json:"name_fa"`
 	Platform    PaymentPlatform `gorm:"size:50;not null;index" json:"platform"`
 	Icon        string          `gorm:"size:255" json:"icon"`
-	Config      string          `gorm:"type:text;not null;default:'{}'" json:"config"` // JSON configuration (merchant_id, card_number, etc.)
+	Config      string          `gorm:"type:text;not null" json:"config"` // JSON configuration (encrypted at rest)
 	Description string          `gorm:"type:text" json:"description"`
 	Enable      bool            `gorm:"not null;default:false;index" json:"enable"`
 	DisplayMode string          `gorm:"size:30;not null;default:'active'" json:"display_mode"` // "active", "disabled_visible", "hidden"

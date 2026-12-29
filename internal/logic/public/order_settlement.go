@@ -71,7 +71,7 @@ func (l *OrderLogic) applyReferralCommission(tx *gorm.DB, referralCode string, o
 
 	var refSetting model.SystemSetting
 	isRefActive := true
-	if err := tx.Where("category = ? AND key = ?", "loyalty", "referral_enabled").First(&refSetting).Error; err == nil {
+	if err := tx.Where("category = ? AND `key` = ?", "loyalty", "referral_enabled").First(&refSetting).Error; err == nil {
 		val := strings.ToLower(strings.TrimSpace(refSetting.Value))
 		if val == "false" || val == "disabled" || val == "coming_soon" {
 			isRefActive = false
@@ -106,7 +106,7 @@ func (l *OrderLogic) applyReferralCommission(tx *gorm.DB, referralCode string, o
 
 	commissionPct := 10.0
 	var commSetting model.SystemSetting
-	if err := tx.Where("category = ? AND key = ?", "loyalty", "referral_commission_rate").First(&commSetting).Error; err == nil {
+	if err := tx.Where("category = ? AND `key` = ?", "loyalty", "referral_commission_rate").First(&commSetting).Error; err == nil {
 		if parsedRate, err := strconv.ParseFloat(strings.TrimSpace(commSetting.Value), 64); err == nil && parsedRate > 0 {
 			commissionPct = parsedRate
 		}

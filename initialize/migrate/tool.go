@@ -15,6 +15,10 @@ func ExecuteSQLFile(tx *gorm.DB, path string) error {
 	}
 
 	cleanedSQL := removeComments(string(sqlContent))
+	if tx.Dialector.Name() == "mysql" {
+		cleanedSQL = strings.ReplaceAll(cleanedSQL, "ON CONFLICT (slug) DO NOTHING", "")
+		cleanedSQL = strings.ReplaceAll(cleanedSQL, "INSERT INTO", "INSERT IGNORE INTO")
+	}
 	sqlStatements := splitSQLStatements(cleanedSQL)
 
 	for _, stmt := range sqlStatements {

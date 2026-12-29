@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 // WorkerLease is a tiny DB-backed lease used to ensure only one API instance
@@ -34,7 +35,9 @@ func TryAcquire(db *gorm.DB, name, owner string, ttl time.Duration) bool {
 		return true
 	}
 
-	err := db.Create(&WorkerLease{Name: name, Owner: owner, ExpiresAt: expires, UpdatedAt: now}).Error
+	// A competing instance may already hold the lease; avoid noisy logs on duplicate insert.
+	silentDB := db.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	err := silentDB.Create(&WorkerLease{Name: name, Owner: owner, ExpiresAt: expires, UpdatedAt: now}).Error
 	if err == nil {
 		return true
 	}

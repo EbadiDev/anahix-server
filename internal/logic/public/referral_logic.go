@@ -32,7 +32,7 @@ func (l *ReferralLogic) GetReferralStats(customerPhone string) (*types.ReferralS
 	// 1. Check referral system status
 	systemStatus := "active"
 	var refSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", "referral_enabled").First(&refSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", "referral_enabled").First(&refSetting).Error; err == nil {
 		val := strings.ToLower(strings.TrimSpace(refSetting.Value))
 		if val == "false" || val == "disabled" {
 			systemStatus = "disabled"
@@ -46,7 +46,7 @@ func (l *ReferralLogic) GetReferralStats(customerPhone string) (*types.ReferralS
 	// 2. Dynamic commission rate
 	commissionRate := 10.0
 	var rateSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", "referral_commission_rate").First(&rateSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", "referral_commission_rate").First(&rateSetting).Error; err == nil {
 		if rateVal, err := strconv.ParseFloat(strings.TrimSpace(rateSetting.Value), 64); err == nil && rateVal > 0 {
 			commissionRate = rateVal
 		}
@@ -55,7 +55,7 @@ func (l *ReferralLogic) GetReferralStats(customerPhone string) (*types.ReferralS
 	// 3. Dynamic bonus and min withdraw
 	var bonusAmount int64 = 20000
 	var bonusSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", "referral_bonus_amount").First(&bonusSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", "referral_bonus_amount").First(&bonusSetting).Error; err == nil {
 		if bVal, err := strconv.ParseInt(strings.TrimSpace(bonusSetting.Value), 10, 64); err == nil && bVal >= 0 {
 			bonusAmount = bVal
 		}
@@ -63,7 +63,7 @@ func (l *ReferralLogic) GetReferralStats(customerPhone string) (*types.ReferralS
 
 	var minWithdraw int64 = 50000
 	var minWithdrawSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "loyalty", "referral_min_withdraw").First(&minWithdrawSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "loyalty", "referral_min_withdraw").First(&minWithdrawSetting).Error; err == nil {
 		if mwVal, err := strconv.ParseInt(strings.TrimSpace(minWithdrawSetting.Value), 10, 64); err == nil && mwVal >= 0 {
 			minWithdraw = mwVal
 		}

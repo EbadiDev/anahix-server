@@ -13,12 +13,12 @@ import (
 func EffectiveUSDRate(db *gorm.DB) int64 {
 	ratePriority := "manual"
 	var vnSetting model.SystemSetting
-	if err := db.Where("key IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
+	if err := db.Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
 		ratePriority = vnSetting.Value
 	}
 	usdRate := int64(95000)
 	var usdRateSetting model.SystemSetting
-	if err := db.Where("key IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
+	if err := db.Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
 		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil && val > 0 {
 			usdRate = val
 		}

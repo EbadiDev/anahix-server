@@ -69,7 +69,10 @@ func runServer() {
 	// Initialize DB (Postgres connection with fallback to SQLite for local development if Postgres not reachable)
 	db, err := orm.InitMySQL(cfg.Postgres, cfg.Server.Debug)
 	if err != nil {
-		log.Printf("⚠️ Postgres connection failed (%v). Falling back to persistent local SQLite 'anahix.db' for development...", err)
+		if !cfg.Server.Debug {
+			log.Fatalf("Database connection failed: %v", err)
+		}
+		log.Printf("⚠️ MySQL connection failed (%v). Falling back to persistent local SQLite 'anahix.db' for development...", err)
 		localDB, localErr := orm.InitLocalSQLite("anahix.db")
 		if localErr != nil {
 			log.Fatalf("Fatal: Database initialization failed: %v", localErr)
@@ -256,7 +259,7 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 	sanitizeLegacyClaims(db)
 
 	// Ensure default auth methods are enabled
-	db.Model(&model.SystemSetting{}).Where("key IN ?", []string{
+	db.Model(&model.SystemSetting{}).Where("`key` IN ?", []string{
 		"auth_google_enabled",
 		"auth_github_enabled",
 		"auth_password_enabled",
@@ -267,7 +270,7 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 		Update("out_of_stock_text", "ناموجود")
 
 	// Delete obsolete checkout channel settings from system settings table
-	db.Where("category = ? OR key LIKE ?", "checkout", "checkout_channel_%").Delete(&model.SystemSetting{})
+	db.Where("category = ? OR `key` LIKE ?", "checkout", "checkout_channel_%").Delete(&model.SystemSetting{})
 
 	// Seed Payment Methods (ArchNet pattern: Balance as default ID = -1)
 	var paymentCount int64
@@ -921,16 +924,22 @@ func sanitizeLegacyClaims(db *gorm.DB) {
 		{"customer_notifications", "title"}, {"customer_notifications", "message"},
 		{"system_announcements", "title"}, {"system_announcements", "content"},
 		{"articles", "title"}, {"articles", "content"}, {"articles", "excerpt"},
-		{"help_guides", "title"}, {"help_guides", "content"}, {"help_guides", "summary"},
-		{"banners", "title"}, {"banners", "subtitle"}, {"banners", "description"},
+		{"help_guides", "title"}, {"help_guides", "content"}, {"help_guides", "excerpt"},
+		{"banners", "title"}, {"banners", "subtitle"},
 		{"system", "value"},
+	}
+	quote := "`"
+	if db.Dialector.Name() == "postgres" {
+		quote = "\""
 	}
 	for _, target := range targets {
 		table, column := target[0], target[1]
+		qt := quote + table + quote
+		qc := quote + column + quote
 		for _, rep := range replacements {
 			oldVal, newVal := rep[0], rep[1]
 			_ = db.Exec(
-				fmt.Sprintf("UPDATE %s SET %s = REPLACE(%s, ?, ?) WHERE %s LIKE ?", table, column, column, column),
+				fmt.Sprintf("UPDATE %s SET %s = REPLACE(%s, ?, ?) WHERE %s LIKE ?", qt, qc, qc, qc),
 				oldVal, newVal, "%"+oldVal+"%",
 			).Error
 		}

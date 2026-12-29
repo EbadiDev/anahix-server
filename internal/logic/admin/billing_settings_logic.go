@@ -129,7 +129,7 @@ func (l *BillingSettingsLogic) GetBillingSettings() (*types.BillingSettingsDTO, 
 func (l *BillingSettingsLogic) UpdateBillingSettings(req *types.UpdateBillingSettingsRequest) error {
 	upsertSetting := func(key, value, settingType, desc string) error {
 		var setting model.SystemSetting
-		err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND key = ?", "billing", key).First(&setting).Error
+		err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ? AND `key` = ?", "billing", key).First(&setting).Error
 		if err != nil {
 			setting = model.SystemSetting{
 				Category:  "billing",

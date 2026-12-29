@@ -50,7 +50,7 @@ func RecalculateCustomerTier(ctx context.Context, db *gorm.DB, customerID uuid.U
 	// Check calculation period setting from database
 	period := "monthly_30d"
 	var s model.SystemSetting
-	if err := db.WithContext(ctx).Where("category = ? AND key = ?", "loyalty", "loyalty_calculation_period").First(&s).Error; err == nil {
+	if err := db.WithContext(ctx).Where("category = ? AND `key` = ?", "loyalty", "loyalty_calculation_period").First(&s).Error; err == nil {
 		if s.Value != "" {
 			period = s.Value
 		}
