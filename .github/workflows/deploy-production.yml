@@ -1,0 +1,73 @@
+name: Production Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run tests
+        run: go test -count=1 ./...
+      - name: Run vet
+        run: go vet ./...
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build linux/arm64 binary
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' -o anahix-server ./main.go
+          file anahix-server
+      - name: Deploy to production
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          scp -o StrictHostKeyChecking=no -P "$DEPLOY_PORT" -i ~/.ssh/deploy_key anahix-server "$DEPLOY_USER@$DEPLOY_HOST:/data/anahix/bin/anahix-server.upload"
+          ssh -o StrictHostKeyChecking=no -p "$DEPLOY_PORT" -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" "
+            set -e
+            cd /data/anahix/bin
+            mv anahix-server.upload anahix-server
+            chmod +x anahix-server
+            cd /data/anahix-backend
+            docker compose up -d --force-recreate --no-deps backend
+            for i in \$(seq 1 20); do
+              if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
+                echo 'backend healthy'
+                exit 0
+              fi
+              sleep 2
+            done
+            echo 'backend health check failed'
+            docker logs anahix-backend --tail 50
+            exit 1
+          " 2>&1 | tee deploy.log
+      - name: Deployment summary
+        run: echo "Backend deployed successfully from ${{ github.sha }}"

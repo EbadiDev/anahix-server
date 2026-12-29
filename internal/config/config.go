@@ -104,6 +104,14 @@ func LoadConfig(path string) (*Config, error) {
 	if env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV"))); env == "production" || env == "prod" {
 		cfg.Server.Debug = false
 	}
+	if host := strings.TrimSpace(os.Getenv("SERVER_HOST")); host != "" {
+		cfg.Server.Host = host
+	}
+	if port := strings.TrimSpace(os.Getenv("SERVER_PORT")); port != "" {
+		if p, err := strconv.Atoi(port); err == nil && p > 0 {
+			cfg.Server.Port = p
+		}
+	}
 	if host := os.Getenv("POSTGRES_HOST"); host != "" {
 		cfg.Postgres.Host = host
 	}

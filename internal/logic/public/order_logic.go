@@ -547,7 +547,7 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 
 				if effectiveStrategy == "local_inventory" {
 					var item model.InventoryItem
-					err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).
+					err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 						Where("product_id = ? AND status = ?", prod.ID, model.InventoryAvailable).
 						First(&item).Error
 					if err != nil {
