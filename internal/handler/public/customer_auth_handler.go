@@ -174,3 +174,25 @@ func (h *CustomerAuthHandler) SetPassword(c *gin.Context) {
 	err := l.SetPassword(customerID, &req)
 	result.HttpResult(c, gin.H{"updated": true}, err)
 }
+
+func (h *CustomerAuthHandler) SendProfileOTP(c *gin.Context) {
+	var req types.SendOTPRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	l := public.NewCustomerAuthLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.SendProfileOTP(c.GetString("customer_id"), &req)
+	result.HttpResult(c, resp, err)
+}
+
+func (h *CustomerAuthHandler) VerifyProfileOTP(c *gin.Context) {
+	var req types.VerifyOTPRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	l := public.NewCustomerAuthLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.VerifyProfileOTP(c.GetString("customer_id"), &req)
+	result.HttpResult(c, resp, err)
+}

@@ -96,6 +96,9 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 			authGroup.POST("/social/github", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.LoginWithGitHub)
 			authGroup.POST("/password/set", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.SetPassword)
 			authGroup.GET("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.GetMe)
+			phone := authGroup.Group("/me/phone", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB))
+			phone.POST("/send", middleware.RateLimitByIP(5, time.Minute), custAuthHandler.SendProfileOTP)
+			phone.POST("/verify", middleware.RateLimitByIP(10, time.Minute), custAuthHandler.VerifyProfileOTP)
 			authGroup.PUT("/me", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), custAuthHandler.UpdateMe)
 			authGroup.GET("/my-reviews", middleware.CustomerAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.GetMyReviews)
 		}

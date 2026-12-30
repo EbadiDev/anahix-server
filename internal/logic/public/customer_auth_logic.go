@@ -37,8 +37,12 @@ func NewCustomerAuthLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Cust
 
 // SendOTP handles phone validation, rate-limiting, code generation, and SMS.ir dispatch
 func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPResponse, error) {
+	return l.sendOTP(req, "")
+}
+
+func (l *CustomerAuthLogic) sendOTP(req *types.SendOTPRequest, customerID string) (*types.SendOTPResponse, error) {
 	phone := smsir.NormalizeMobile(req.Mobile)
-	if !mobileRegex.MatchString(phone) {
+	if !mobileRegex.MatchString(phone) || isSyntheticPhone(phone) {
 		return nil, xerr.NewErrMsg("شماره موبایل وارد شده معتبر نمی‌باشد (فرمت صحیح: ۰۹xxxxxxxxx)")
 	}
 
@@ -76,12 +80,17 @@ func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPRe
 
 	// 4. Retrieve SMS.ir configuration from DB
 	var settings []model.SystemSetting
-	l.svcCtx.DB.WithContext(l.ctx).Where("category = ?", "sms").Find(&settings)
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where("category = ?", "sms").Find(&settings).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	enabled := false
 
 	apiKey := ""
 	templateID := 0
 	for _, s := range settings {
 		switch s.Key {
+		case "sms_enabled":
+			enabled, _ = strconv.ParseBool(strings.TrimSpace(s.Value))
 		case "smsir_api_key":
 			apiKey = strings.TrimSpace(s.Value)
 		case "smsir_template_otp":
@@ -99,8 +108,8 @@ func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPRe
 		}
 	}
 
-	if templateID <= 0 {
-		templateID = 100000 // default OTP pattern fallback
+	if !enabled || apiKey == "" || templateID <= 0 {
+		return nil, xerr.NewErrMsg("ارسال پیامک در حال حاضر در دسترس نیست")
 	}
 
 	// 5. Send via SMS.ir client
@@ -111,11 +120,12 @@ func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPRe
 
 	// 6. Save OTP record (120s TTL)
 	otp := model.OTPVerification{
-		Phone:     phone,
-		Code:      code,
-		ExpiresAt: time.Now().Add(120 * time.Second),
-		Attempts:  0,
-		Used:      false,
+		CustomerID: customerID,
+		Phone:      phone,
+		Code:       code,
+		ExpiresAt:  time.Now().Add(120 * time.Second),
+		Attempts:   0,
+		Used:       false,
 	}
 	if err := l.svcCtx.DB.WithContext(l.ctx).Create(&otp).Error; err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
@@ -132,54 +142,13 @@ func (l *CustomerAuthLogic) SendOTP(req *types.SendOTPRequest) (*types.SendOTPRe
 // VerifyOTP validates the entered code and provisions or logs in the customer
 func (l *CustomerAuthLogic) VerifyOTP(req *types.VerifyOTPRequest) (*types.VerifyOTPResponse, error) {
 	phone := smsir.NormalizeMobile(req.Mobile)
-	code := strings.TrimSpace(req.Code)
-
-	if !mobileRegex.MatchString(phone) {
-		return nil, xerr.NewErrMsg("شماره موبایل وارد شده معتبر نمی‌باشد")
+	if err := l.consumeOTP(phone, req.Code, ""); err != nil {
+		return nil, err
 	}
-	if len(code) != 5 {
-		return nil, xerr.NewErrMsg("کد تایید باید ۵ رقم باشد")
-	}
-
-	// 1. Locate active OTP record
-	var otp model.OTPVerification
-	err := l.svcCtx.DB.WithContext(l.ctx).
-		Where("phone = ? AND used = ?", phone, false).
-		Order("created_at desc").
-		First(&otp).Error
-
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, xerr.NewErrMsg("کد تاییدی برای این شماره یافت نشد یا منقضی شده است. لطفاً مجدداً درخواست کد دهید")
-		}
-		return nil, xerr.NewErrCode(xerr.DatabaseError)
-	}
-
-	// Check expiration
-	if time.Now().After(otp.ExpiresAt) {
-		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("used", true)
-		return nil, xerr.NewErrMsg("کد تایید منقضی شده است. لطفاً کد جدید دریافت کنید")
-	}
-
-	// Check brute force attempts
-	if otp.Attempts >= 5 {
-		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("used", true)
-		return nil, xerr.NewErrMsg("تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً مجدداً درخواست کد ارسال فرمایید")
-	}
-
-	// Validate code
-	if otp.Code != code {
-		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("attempts", otp.Attempts+1)
-		remainingAttempts := 5 - (otp.Attempts + 1)
-		return nil, xerr.NewErrMsg(fmt.Sprintf("کد تایید وارد شده نادرست است (%d فرصت باقی‌مانده)", remainingAttempts))
-	}
-
-	// Mark OTP as successfully used
-	l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("used", true)
 
 	// 2. Find or create customer
 	var customer model.Customer
-	err = l.svcCtx.DB.WithContext(l.ctx).Where("phone = ?", phone).First(&customer).Error
+	err := l.svcCtx.DB.WithContext(l.ctx).Where("phone = ?", phone).First(&customer).Error
 	now := time.Now()
 	isNew := false
 
@@ -187,7 +156,7 @@ func (l *CustomerAuthLogic) VerifyOTP(req *types.VerifyOTPRequest) (*types.Verif
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			isNew = true
 			customer = model.Customer{
-				Phone:        phone,
+				Phone: phone, PhoneVerified: true, AuthProvider: "phone",
 				FullName:     "",
 				BalanceToman: 0,
 				IsActive:     true,
@@ -207,7 +176,10 @@ func (l *CustomerAuthLogic) VerifyOTP(req *types.VerifyOTPRequest) (*types.Verif
 			isNew = true
 		}
 		customer.LastLoginAt = &now
-		l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Update("last_login_at", now)
+		customer.PhoneVerified = true
+		if err := l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Updates(map[string]any{"last_login_at": now, "phone_verified": true}).Error; err != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
 	}
 
 	// 3. Generate JWT customer session token (30 days validity)
@@ -250,7 +222,7 @@ func mapCustomerResponse(customer *model.Customer) types.CustomerProfileResponse
 
 	isPhoneReal := displayPhone != ""
 	emailVerified := customer.EmailVerified
-	phoneVerified := customer.PhoneVerified || isPhoneReal
+	phoneVerified := customer.PhoneVerified && isPhoneReal
 	authProvider := customer.AuthProvider
 	if authProvider == "" {
 		if customer.GoogleID != "" {
@@ -493,22 +465,17 @@ func (l *CustomerAuthLogic) RegisterWithPassword(req *types.RegisterWithPassword
 
 	// Check if email already registered
 	var emailCount int64
-	l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).Where("email = ?", email).Count(&emailCount)
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).Where("LOWER(email) = ?", email).Count(&emailCount).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
 	if emailCount > 0 {
 		return nil, xerr.NewErrMsg("این آدرس ایمیل قبلاً در سامانه ثبت شده است. لطفاً وارد شوید")
 	}
 
-	cleanPhone := phone
-	if cleanPhone != "" {
-		cleanPhone = smsir.NormalizeMobile(cleanPhone)
-		var phoneCount int64
-		l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).Where("phone = ?", cleanPhone).Count(&phoneCount)
-		if phoneCount > 0 {
-			return nil, xerr.NewErrMsg("این شماره موبایل قبلاً در سامانه ثبت شده است")
-		}
-	} else {
-		cleanPhone = fmt.Sprintf("098%s", uuid.New().String()[:8])
+	if phone != "" {
+		return nil, xerr.NewErrMsg("برای ثبت شماره همراه، ابتدا وارد حساب شوید و شماره را با کد پیامکی تأیید کنید")
 	}
+	cleanPhone := fmt.Sprintf("098%s", uuid.New().String()[:8])
 
 	if fullName == "" {
 		fullName = strings.Split(email, "@")[0]
@@ -520,7 +487,7 @@ func (l *CustomerAuthLogic) RegisterWithPassword(req *types.RegisterWithPassword
 		FullName:      fullName,
 		Email:         email,
 		EmailVerified: false, // Manual email registrations require OTP verification
-		PhoneVerified: cleanPhone != "" && !isSyntheticPhone(cleanPhone),
+		PhoneVerified: false,
 		AuthProvider:  "manual",
 		BalanceToman:  0,
 		IsActive:      true,
@@ -771,4 +738,93 @@ func (l *CustomerAuthLogic) SetPassword(customerIDStr string, req *types.SetPass
 	}
 
 	return l.svcCtx.DB.WithContext(l.ctx).Model(&customer).Update("password_hash", customer.PasswordHash).Error
+}
+
+func (l *CustomerAuthLogic) consumeOTP(phone, code, customerID string) error {
+	code = strings.TrimSpace(code)
+
+	if !mobileRegex.MatchString(phone) || isSyntheticPhone(phone) {
+		return xerr.NewErrMsg("شماره موبایل وارد شده معتبر نمی‌باشد")
+	}
+	if len(code) != 5 {
+		return xerr.NewErrMsg("کد تایید باید ۵ رقم باشد")
+	}
+
+	// 1. Locate active OTP record
+	var otp model.OTPVerification
+	err := l.svcCtx.DB.WithContext(l.ctx).
+		Where("phone = ? AND customer_id = ? AND used = ?", phone, customerID, false).
+		Order("created_at desc").
+		First(&otp).Error
+
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return xerr.NewErrMsg("کد تاییدی برای این شماره یافت نشد یا منقضی شده است. لطفاً مجدداً درخواست کد دهید")
+		}
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
+
+	// Check expiration
+	if time.Now().After(otp.ExpiresAt) {
+		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("used", true)
+		return xerr.NewErrMsg("کد تایید منقضی شده است. لطفاً کد جدید دریافت کنید")
+	}
+
+	// Check brute force attempts
+	if otp.Attempts >= 5 {
+		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Update("used", true)
+		return xerr.NewErrMsg("تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً مجدداً درخواست کد ارسال فرمایید")
+	}
+
+	// Validate code
+	if otp.Code != code {
+		l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Where("used = ? AND attempts < ?", false, 5).UpdateColumn("attempts", gorm.Expr("attempts + 1"))
+		remainingAttempts := 5 - (otp.Attempts + 1)
+		return xerr.NewErrMsg(fmt.Sprintf("کد تایید وارد شده نادرست است (%d فرصت باقی‌مانده)", remainingAttempts))
+	}
+
+	update := l.svcCtx.DB.WithContext(l.ctx).Model(&otp).Where("used = ? AND attempts < ? AND expires_at > ?", false, 5, time.Now()).Update("used", true)
+	if update.Error != nil {
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if update.RowsAffected != 1 {
+		return xerr.NewErrMsg("کد تأیید معتبر نیست")
+	}
+	return nil
+}
+
+func (l *CustomerAuthLogic) checkProfilePhone(customerID, phone string) error {
+	if customerID == "" || !mobileRegex.MatchString(phone) || isSyntheticPhone(phone) {
+		return xerr.NewErrMsg("شماره همراه معتبر نیست")
+	}
+	var count int64
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).Where("phone = ? AND id <> ?", phone, customerID).Count(&count).Error; err != nil {
+		return xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if count > 0 {
+		return xerr.NewErrMsg("این شماره همراه متعلق به حساب دیگری است")
+	}
+	return nil
+}
+
+func (l *CustomerAuthLogic) SendProfileOTP(customerID string, req *types.SendOTPRequest) (*types.SendOTPResponse, error) {
+	if err := l.checkProfilePhone(customerID, smsir.NormalizeMobile(req.Mobile)); err != nil {
+		return nil, err
+	}
+	return l.sendOTP(req, customerID)
+}
+
+func (l *CustomerAuthLogic) VerifyProfileOTP(customerID string, req *types.VerifyOTPRequest) (*types.CustomerProfileResponse, error) {
+	phone := smsir.NormalizeMobile(req.Mobile)
+	if err := l.checkProfilePhone(customerID, phone); err != nil {
+		return nil, err
+	}
+	if err := l.consumeOTP(phone, req.Code, customerID); err != nil {
+		return nil, err
+	}
+	result := l.svcCtx.DB.WithContext(l.ctx).Model(&model.Customer{}).Where("id = ? AND is_active = ?", customerID, true).Updates(map[string]any{"phone": phone, "phone_verified": true})
+	if result.Error != nil || result.RowsAffected != 1 {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	return l.GetMe(customerID)
 }
