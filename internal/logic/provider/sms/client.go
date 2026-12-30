@@ -13,10 +13,10 @@ import (
 )
 
 var (
-	ErrNoAPIKey        = errors.New("SMS provider API key is not configured")
-	ErrOrderNotFound   = errors.New("order not found on SMS provider")
-	ErrInsufficientBal = errors.New("insufficient balance on SMS provider")
-	ErrNoNumbersAvail  = errors.New("no virtual numbers currently available for this service/country")
+	ErrNoAPIKey        = errors.New("کلید API سامانه شماره مجازی تنظیم نشده است")
+	ErrOrderNotFound   = errors.New("سفارش در سامانه شماره مجازی یافت نشد")
+	ErrInsufficientBal = errors.New("موجودی حساب سامانه شماره مجازی کافی نیست")
+	ErrNoNumbersAvail  = errors.New("در حال حاضر شماره‌ای برای این سرویس/کشور موجود نیست")
 )
 
 type ProfileResponse struct {
@@ -177,13 +177,7 @@ func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInf
 func (c *Client) GetProfile(apiKey string) (*ProfileResponse, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return &ProfileResponse{
-			ID:      99999,
-			Email:   "demo@anahix.ai",
-			Balance: 0.0,
-			Rating:  100,
-			IsMock:  true,
-		}, nil
+		return nil, ErrNoAPIKey
 	}
 
 	url := fmt.Sprintf("%s/user/profile", c.baseURL)
