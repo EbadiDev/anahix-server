@@ -3,6 +3,12 @@ package fulfillment
 import "time"
 
 const (
+	ProviderPixVerify     = "pixverify"
+	ProviderGeminiProSub  = "geminiprosub"
+	ProviderZentivo       = "zentivo"
+	ProviderLynsocial     = "lynsocial"
+	ProviderNexora        = "nexora"
+	ProviderGeminiAiSub   = "geminiaisub"
 	ProviderInsightX      = "insightx"
 	ProviderStackVault    = "stackvault"
 	ProviderLootPaglu     = "paglu"
@@ -32,6 +38,7 @@ type ProviderBalanceDTO struct {
 }
 
 type ProviderProductDTO struct {
+	PriceCredits         float64                `json:"price_credits,omitempty"`
 	ID                   string                 `json:"id"`
 	NumericID            int64                  `json:"numeric_id,omitempty"`
 	Name                 string                 `json:"name"`

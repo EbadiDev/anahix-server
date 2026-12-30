@@ -18,9 +18,9 @@ import (
 	"time"
 )
 
-const aisuBSDefaultBaseURL = "https://aisubs.id/api/v1"
+const aisuBSDefaultBaseURL = "https://aisubs.id/api/botshop/v1"
 
-// AISUBSAdapter implements the AISUBS Reseller API (aisubs.id/api/v1).
+// AISUBSAdapter implements the AISUBS Reseller API (aisubs.id/api/botshop/v1).
 // Config lives in the database (bot_providers system settings): API key is
 // encrypted at rest by the SystemSetting hook.
 type AISUBSAdapter struct{}
@@ -102,7 +102,7 @@ type aisubsEnvelope struct {
 
 func aisuBSBaseURL(cfg ProviderConfig) string {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
-	if base == "" {
+	if base == "" || base == "https://aisubs.id/api/v1" {
 		base = aisuBSDefaultBaseURL
 	}
 	return base

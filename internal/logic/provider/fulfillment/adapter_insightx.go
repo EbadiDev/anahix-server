@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type InsightXAdapter struct{}
@@ -25,12 +26,9 @@ func (a *InsightXAdapter) GetDefaultBaseURL() string {
 }
 
 func (a *InsightXAdapter) GetBalance(client *http.Client, cfg ProviderConfig) (*ProviderBalanceDTO, error) {
-	if cfg.APIKey == "" {
-		return nil, errors.New("کلید API اینسایت استور تنظیم نشده است")
-	}
-	baseURL := cfg.BaseURL
-	if baseURL == "" {
-		baseURL = a.GetDefaultBaseURL()
+	baseURL, err := a.apiBase(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/api/v1/balance", nil)
@@ -50,8 +48,7 @@ func (a *InsightXAdapter) GetBalance(client *http.Client, cfg ProviderConfig) (*
 		return nil, errors.New("کلید API اینسایت استور نامعتبر یا منقضی است (401)")
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای HTTP اینسایت استور: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -74,12 +71,9 @@ func (a *InsightXAdapter) GetBalance(client *http.Client, cfg ProviderConfig) (*
 }
 
 func (a *InsightXAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) ([]ProviderProductDTO, error) {
-	if cfg.APIKey == "" {
-		return nil, errors.New("کلید API اینسایت استور تنظیم نشده است")
-	}
-	baseURL := cfg.BaseURL
-	if baseURL == "" {
-		baseURL = a.GetDefaultBaseURL()
+	baseURL, err := a.apiBase(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/api/v1/products", nil)
@@ -96,8 +90,7 @@ func (a *InsightXAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) ([
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای کاتالوگ اینسایت استور: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -118,6 +111,9 @@ func (a *InsightXAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) ([
 		return nil, err
 	}
 
+	if data.Products == nil {
+		return nil, errResellerResponse
+	}
 	var list []ProviderProductDTO
 	for _, p := range data.Products {
 		price := p.PriceUSDT
@@ -148,12 +144,9 @@ func (a *InsightXAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) ([
 }
 
 func (a *InsightXAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, req ProviderOrderRequest) (*ProviderOrderResultDTO, error) {
-	if cfg.APIKey == "" {
-		return nil, errors.New("کلید API اینسایت استور تنظیم نشده است")
-	}
-	baseURL := cfg.BaseURL
-	if baseURL == "" {
-		baseURL = a.GetDefaultBaseURL()
+	baseURL, err := a.apiBase(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	prodID := req.NumericID
@@ -209,7 +202,7 @@ func (a *InsightXAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, r
 		return nil, errors.New("موجودی حساب اینسایت استور ناکافی است (402)")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("خطای ثبت سفارش اینسایت استور (%d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("خطای ثبت سفارش اینسایت استور (%d)", resp.StatusCode)
 	}
 
 	var data struct {
@@ -253,4 +246,18 @@ func (a *InsightXAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, r
 		TotalCostUSD:     data.Order.TotalCost,
 		RawJSON:          string(body),
 	}, nil
+}
+
+func (a *InsightXAdapter) apiBase(cfg ProviderConfig) (string, error) {
+	if cfg.APIKey == "" {
+		return "", errors.New("کلید API اینسایت استور تنظیم نشده است")
+	}
+	if strings.HasPrefix(cfg.APIKey, "isk_live_") && len(cfg.APIKey) <= 16 {
+		return "", errors.New("شناسه کوتاه اینسایت کافی نیست. کلید کامل را از ربات دریافت کنید")
+	}
+	baseURL := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"), "/api/v1")
+	if baseURL == "" {
+		baseURL = a.GetDefaultBaseURL()
+	}
+	return baseURL, nil
 }

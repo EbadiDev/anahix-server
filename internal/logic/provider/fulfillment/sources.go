@@ -22,6 +22,12 @@ type ProviderMetadata struct {
 
 func ProviderDefinitions() []ProviderMetadata {
 	return []ProviderMetadata{
+		{Key: ProviderPixVerify, Name: "PixVerify", NameFA: "PixVerify", DefaultURL: "https://pixverify.shop/api/v1", DocsURL: "https://pixverify.shop/apidocs", HelpText: "قیمت با اعتبار فروشگاه است. تبدیل به دلار و خرید خودکار غیرفعال است.", Priority: 70},
+		{Key: ProviderGeminiProSub, Name: "GeminiProSub", NameFA: "GeminiProSub", DefaultURL: "https://api.renqis.online/api/reseller/v1", DocsURL: "https://api.renqis.online/api/reseller/docs", HelpText: "کلید فروشندگی از ربات GeminiProSub دریافت شود.", Priority: 80},
+		{Key: ProviderZentivo, Name: "Zentivo", NameFA: "Zentivo", DefaultURL: "https://www.zentivoai.store/api/public/reseller/v1", DocsURL: "", HelpText: "کلید کامل فروشندگی زنتیوو را وارد کنید.", Priority: 90},
+		{Key: ProviderLynsocial, Name: "Lynsocial Global", NameFA: "Lynsocial Global", DefaultURL: "https://canboso.com/api/v2/telegram-buyer", DocsURL: "https://canboso.com/api/swagger/", HelpText: "کلید خریدار ربات و کیف پول دلاری نیاز است.", Priority: 100},
+		{Key: ProviderNexora, Name: "Nexora Digital", NameFA: "Nexora Digital", DefaultURL: "https://nexorashop.duckdns.org", DocsURL: "", HelpText: "پس از تأیید فروشندگی مقدار کامل Authorization را در فیلد کلید وارد کنید. خرید خودکار غیرفعال است.", Priority: 110},
+		{Key: ProviderGeminiAiSub, Name: "GeminiAiSub", NameFA: "GeminiAiSub", DefaultURL: "", DocsURL: "", HelpText: "آدرس HTTPS تاییدشده با پسوند /api/v1 و کلید فروشندگی لازم است.", Priority: 120},
 		{Key: ProviderAISUBS, Name: "AISUBS Reseller", NameFA: "آی‌سابس (AISUBS)", DefaultURL: aisuBSDefaultBaseURL, DocsURL: "https://aisubs.id", KeyPrefix: "aisk_...", HelpText: "از aisubs.id/akun کلید API بسازید و موجودی USD/IDR را شارژ کنید.", Priority: 10},
 		{Key: ProviderInsightX, Name: "InsightX Store", NameFA: "اینسایت استور (InsightX)", DefaultURL: "https://api.insightxpro.store", DocsURL: "https://api.insightxpro.store/docs", KeyPrefix: "ix_live_...", HelpText: "در ربات @insightXpro_bot دستور /api را ارسال و کلید را دریافت کنید.", Priority: 20},
 		{Key: ProviderStackVault, Name: "StackVault Digital", NameFA: "استک‌ولت (StackVault)", DefaultURL: "https://decohomz.com/reseller-api/v1", DocsURL: "https://stackvault.shop/docs", KeyPrefix: "svr_...", HelpText: "در ربات @stackvault_bot وارد بخش Reseller API شوید.", Priority: 30},

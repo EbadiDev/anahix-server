@@ -1,8 +1,11 @@
 package fulfillment
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,19 +21,25 @@ type Manager struct {
 func NewManager() *Manager {
 	m := &Manager{
 		httpClient: &http.Client{
-			Timeout: 20 * time.Second,
+			Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		adapters:     make(map[string]FulfillmentAdapter),
 		catalogCache: make(map[string]CachedCatalog),
 	}
 
-	// Register the 5 primary bot adapters
+	// Built-in supplier integrations.
 	m.RegisterAdapter(&InsightXAdapter{})
 	m.RegisterAdapter(&StackVaultAdapter{})
 	m.RegisterAdapter(&LootPagluAdapter{})
 	m.RegisterAdapter(&JeroAccountsAdapter{})
 	m.RegisterAdapter(&SupremeLeaderAdapter{})
 	m.RegisterAdapter(&AISUBSAdapter{})
+	m.RegisterAdapter(&PixVerifyAdapter{})
+	m.RegisterAdapter(&GeminiProSubAdapter{})
+	m.RegisterAdapter(&ZentivoAdapter{})
+	m.RegisterAdapter(&GeminiAiSubAdapter{})
+	m.RegisterAdapter(&LynsocialAdapter{})
+	m.RegisterAdapter(&NexoraAdapter{})
 
 	return m
 }
@@ -59,8 +68,8 @@ func (m *Manager) ListAdapters() []FulfillmentAdapter {
 	defer m.mu.RUnlock()
 	list := make([]FulfillmentAdapter, 0, len(m.adapters))
 	// Return in consistent order
-	keys := []string{ProviderInsightX, ProviderStackVault, ProviderLootPaglu, ProviderJeroAccounts, ProviderSupremeLeader, ProviderAISUBS}
-	for _, k := range keys {
+	for _, def := range ProviderDefinitions() {
+		k := def.Key
 		if a, ok := m.adapters[k]; ok {
 			list = append(list, a)
 		}
@@ -82,12 +91,14 @@ func (m *Manager) GetCatalog(providerKey string, cfg ProviderConfig, forceRefres
 		return nil, err
 	}
 
-	cacheKey := providerKey + "_" + cfg.APIKey
+	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
+	cacheKey := fmt.Sprintf("%s:%s:%s:%x", providerKey, cfg.BaseURL, cfg.Currency, sha256.Sum256([]byte(cfg.APIKey)))
 	if !forceRefresh {
 		m.mu.RLock()
 		cached, exists := m.catalogCache[cacheKey]
 		if exists && time.Since(cached.UpdatedAt) < 3*time.Minute {
-			items := cached.Items
+			items := slices.Clone(cached.Items)
 			m.mu.RUnlock()
 			return items, nil
 		}
@@ -101,7 +112,7 @@ func (m *Manager) GetCatalog(providerKey string, cfg ProviderConfig, forceRefres
 
 	m.mu.Lock()
 	m.catalogCache[cacheKey] = CachedCatalog{
-		Items:     items,
+		Items:     slices.Clone(items),
 		UpdatedAt: time.Now(),
 	}
 	m.mu.Unlock()

@@ -49,8 +49,7 @@ func (a *StackVaultAdapter) GetBalance(client *http.Client, cfg ProviderConfig) 
 		return nil, errors.New("کلید API استک‌ولت نامعتبر است (401)")
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای HTTP استک‌ولت: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -93,8 +92,7 @@ func (a *StackVaultAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای کاتالوگ استک‌ولت: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -111,6 +109,9 @@ func (a *StackVaultAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) 
 		return nil, err
 	}
 
+	if data.Products == nil {
+		return nil, errResellerResponse
+	}
 	var list []ProviderProductDTO
 	for _, p := range data.Products {
 		payloadType := "license_code"
@@ -222,7 +223,7 @@ func (a *StackVaultAdapter) CreateOrder(client *http.Client, cfg ProviderConfig,
 		return nil, errors.New("موجودی حساب استک‌ولت ناکافی است (402)")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("خطای ثبت سفارش استک‌ولت (%d): %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("خطای ثبت سفارش استک‌ولت (%d)", resp.StatusCode)
 	}
 
 	var data struct {

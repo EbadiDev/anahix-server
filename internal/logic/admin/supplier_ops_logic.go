@@ -193,6 +193,9 @@ func (l *SupplierOpsLogic) UpsertProductBinding(productIDStr string, req *types.
 		return nil, xerr.NewErrCode(xerr.InvalidParams)
 	}
 	sourceKey := strings.ToLower(strings.TrimSpace(req.SourceKey))
+	if (sourceKey == fulfillment.ProviderPixVerify || sourceKey == fulfillment.ProviderNexora) && (req.Enabled == nil || *req.Enabled) {
+		return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "این منبع فعلاً فقط برای مشاهده کاتالوگ در دسترس است")
+	}
 	externalID := strings.TrimSpace(req.ExternalID)
 	if sourceKey == "" || externalID == "" {
 		return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "source_key و external_id الزامی هستند")
@@ -281,6 +284,9 @@ func (l *SupplierOpsLogic) EnsurePrimaryBinding(productID uuid.UUID, sourceKey, 
 
 func (l *SupplierOpsLogic) BulkImportSupplierProducts(req *types.BulkImportSupplierProductsRequest) (*types.BulkImportSupplierProductsResponse, error) {
 	sourceKey := strings.ToLower(strings.TrimSpace(req.SourceKey))
+	if sourceKey == fulfillment.ProviderPixVerify || sourceKey == fulfillment.ProviderNexora {
+		return nil, xerr.NewErrCodeMsg(xerr.InvalidParams, "این منبع فعلاً فقط برای مشاهده کاتالوگ در دسترس است")
+	}
 	if sourceKey == "" {
 		return nil, xerr.NewErrCode(xerr.InvalidParams)
 	}

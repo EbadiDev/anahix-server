@@ -44,6 +44,8 @@ func resellerRequest(client *http.Client, a FulfillmentAdapter, cfg ProviderConf
 	}
 	if a.GetProviderKey() == ProviderLynsocial {
 		request.Header.Set("X-Buyer-Key", strings.TrimSpace(cfg.APIKey))
+	} else if a.GetProviderKey() == ProviderNexora {
+		request.Header.Set("Authorization", strings.TrimSpace(cfg.APIKey))
 	} else if a.GetProviderKey() == ProviderZentivo || a.GetProviderKey() == ProviderGeminiAiSub {
 		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
 	} else {
@@ -64,7 +66,7 @@ func resellerRequest(client *http.Client, a FulfillmentAdapter, cfg ProviderConf
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("خطای تأمین‌کننده (%d)", response.StatusCode)
+		return supplierStatusError(response.StatusCode)
 	}
 	const limit = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
@@ -148,4 +150,19 @@ func resellerDelivery(a FulfillmentAdapter, id string, qty int, total json.Numbe
 		result.Codes = values
 	}
 	return result, nil
+}
+
+func supplierStatusError(status int) error {
+	switch status {
+	case http.StatusUnauthorized:
+		return errors.New("کلید API رد شد (401). کلید کامل و فعال همین ربات را ذخیره کنید")
+	case http.StatusForbidden:
+		return errors.New("دسترسی فروشندگی یا مجوز این درخواست تأیید نشده است (403)")
+	case http.StatusNotFound:
+		return errors.New("مسیر سرویس یافت نشد (404). نشانی پایه را بررسی کنید")
+	case http.StatusTooManyRequests:
+		return errors.New("درخواست بیش از حد مجاز است (429). کمی بعد تلاش کنید")
+	default:
+		return fmt.Errorf("خطای تأمین‌کننده (HTTP %d)", status)
+	}
 }
