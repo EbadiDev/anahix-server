@@ -279,6 +279,12 @@ func TestCustomerAdminLogic_UpdateCustomerAndReplaceKey(t *testing.T) {
 	}
 
 	// 3. Direct SMS send
+	svcCtx.SMSIRClient = smsir.NewClientWithTransport(smsAdminTransport{t})
+	for k, v := range map[string]string{"smsir_api_key": "example-test-key", "smsir_line_number": "1234"} {
+		if err := svcCtx.DB.Create(&model.SystemSetting{Category: "sms", Key: k, Value: v}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	smsReq := &types.AdminSendCustomerSMSRequest{
 		Message: "کلید جدید اکانت شما فعال گردید",
 	}

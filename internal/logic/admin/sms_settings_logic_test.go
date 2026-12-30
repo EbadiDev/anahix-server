@@ -163,6 +163,8 @@ func (f smsAdminTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/v1/credit":
 	case "/v1/line":
 		data = "[1234]"
+	case "/v1/send/bulk":
+		data = `{"packId":"test","messageIds":[5],"cost":1}`
 	case "/v1/send/verify":
 		var payload smsir.VerifyRequest
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
