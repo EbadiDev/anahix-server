@@ -111,19 +111,16 @@ func (l *VirtualNumberAdminLogic) GetSettings() (*types.VirtualNumberSettingsRes
 	// Probe SMS provider connection & profile
 	prof, profErr := l.svcCtx.SMSProvider.GetProfile(apiKey)
 	balance := 0.0
-	rating := 100.0
-	statusMsg := "سامانه شماره‌های مجازی آناهیکس آماده دریافت درخواست است (حالت دمو/شبیه‌ساز)"
-	isMock := true
+	rating := 0.0
+	statusMsg := ""
+	isMock := false
 
 	if profErr != nil {
 		statusMsg = fmt.Sprintf("خطا در ارتباط با زیرساخت شماره‌های مجازی: %v", profErr)
 	} else if prof != nil {
 		balance = prof.Balance
 		rating = prof.Rating
-		isMock = prof.IsMock
-		if !prof.IsMock {
-			statusMsg = fmt.Sprintf("اتصال موفق به حساب کاربری با امتیاز %.1f", prof.Rating)
-		}
+		statusMsg = fmt.Sprintf("اتصال موفق به حساب کاربری با امتیاز %.1f", prof.Rating)
 	}
 
 	return &types.VirtualNumberSettingsResponse{

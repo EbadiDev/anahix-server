@@ -418,7 +418,7 @@ type BuyVirtualNumberRequest struct {
 	Country        string     `json:"country" binding:"required"`
 	Service        string     `json:"service" binding:"required"`
 	Operator       string     `json:"operator"`
-	CustomerPhone  string     `json:"customer_phone" binding:"required"`
+	CustomerPhone  string     `json:"customer_phone"`
 	PaymentMethod  string     `json:"payment_method"`
 	AuthCustomerID *uuid.UUID `json:"-"`
 }
