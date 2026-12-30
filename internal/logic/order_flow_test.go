@@ -97,7 +97,11 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 		return c
 	}
 	c1 := mkCustomer("09121111111")
-	c2 := mkCustomer("09122222222")
+	c2 := mkCustomer("098abcd1234")
+	c2.Email = "buyer@example.com"
+	if err := svcCtx.DB.Model(&c2).Update("email", c2.Email).Error; err != nil {
+		t.Fatal(err)
+	}
 	c3 := mkCustomer("09123333333")
 	publicOrderLogic := public.NewOrderLogic(ctx, svcCtx)
 	if _, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{ProductID: prodID.String(), CustomerPhone: c1.Phone, AuthCustomerID: &c1.ID, PaymentMethod: "balance", PlanID: "missing"}); err == nil {
@@ -120,10 +124,14 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 		t.Fatalf("Expected price 1450000, got %d", order1.TotalAmountToman)
 	}
 
-	// 4. Customer 2 places order -> Stock allocated
+	// 4. An email-only account can buy without supplying a phone.
+	if _, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
+		ProductID: prodID.String(), PaymentMethod: "payping", CustomerEmail: c2.Email,
+	}); err == nil {
+		t.Fatal("guest checkout accepted email alone")
+	}
 	order2, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
 		ProductID:      prodID.String(),
-		CustomerPhone:  c2.Phone,
 		AuthCustomerID: &c2.ID,
 		PaymentMethod:  "balance",
 	})
@@ -132,6 +140,13 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	}
 	if order2.OrderID == "" {
 		t.Fatal("Expected valid order ID for customer 2")
+	}
+	var emailOrder model.Order
+	if err := svcCtx.DB.First(&emailOrder, "id = ?", order2.OrderID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if emailOrder.CustomerPhone != "" || emailOrder.CustomerEmail != c2.Email || emailOrder.CustomerID == nil || *emailOrder.CustomerID != c2.ID {
+		t.Fatal("email checkout lost account identity or included a synthetic phone")
 	}
 
 	// 5. Customer 3 places order -> MUST FAIL with OutOfStock!

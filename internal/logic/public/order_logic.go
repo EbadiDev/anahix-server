@@ -35,6 +35,14 @@ type OrderLogic struct {
 	svcCtx *svc.ServiceContext
 }
 
+func (l *OrderLogic) refreshOrderLoyalty(order *model.Order) {
+	if order.CustomerID != nil {
+		go loyalty.RecalculateCustomerTier(context.Background(), l.svcCtx.DB, *order.CustomerID)
+	} else if order.CustomerPhone != "" {
+		go loyalty.RecalculateByPhone(context.Background(), l.svcCtx.DB, order.CustomerPhone)
+	}
+}
+
 func NewOrderLogic(ctx context.Context, svcCtx *svc.ServiceContext) *OrderLogic {
 	return &OrderLogic{
 		ctx:    ctx,
@@ -63,6 +71,10 @@ func generateOrderNumber() (string, error) {
 }
 
 func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOrderResponse, error) {
+	req.CustomerPhone = strings.TrimSpace(req.CustomerPhone)
+	if req.AuthCustomerID == nil && (req.CustomerPhone == "" || isSyntheticPhone(req.CustomerPhone)) {
+		return nil, xerr.NewErrMsg("برای خرید بدون شماره موبایل، لطفاً وارد حساب خود شوید")
+	}
 	switch model.PaymentMethod(req.PaymentMethod) {
 	case model.PaymentMethodBalance:
 		if req.AuthCustomerID == nil {
@@ -299,13 +311,19 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 	if req.AuthCustomerID != nil {
 		var ac model.Customer
 		if err := l.svcCtx.DB.WithContext(l.ctx).
-			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&ac).Error; err == nil {
-			authCustomer = &ac
+			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&ac).Error; err != nil {
+			return nil, xerr.NewErrMsg("حساب کاربری در دسترس نیست. دوباره وارد شوید")
 		}
-	}
-	benefitPhone := strings.TrimSpace(req.CustomerPhone)
-	if authCustomer != nil && authCustomer.Phone != "" {
-		benefitPhone = authCustomer.Phone
+		authCustomer = &ac
+		req.CustomerPhone = strings.TrimSpace(ac.Phone)
+		if isSyntheticPhone(req.CustomerPhone) {
+			req.CustomerPhone = ""
+		}
+		if email := strings.TrimSpace(ac.Email); email != "" {
+			req.CustomerEmail = email
+		} else if req.CustomerPhone == "" {
+			return nil, xerr.NewErrMsg("لطفاً ایمیل یا شماره موبایل حساب را تکمیل کنید")
+		}
 	}
 
 	// 3. Process Coupon if provided
@@ -341,10 +359,17 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					valid = false
 				}
 			}
-			if c.PerUserLimit > 0 && benefitPhone != "" {
+			if c.PerUserLimit > 0 {
 				var usedCount int64
-				if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.CouponUsage{}).
-					Where("coupon_id = ? AND customer_phone = ?", c.ID, benefitPhone).Count(&usedCount).Error; err == nil && usedCount >= int64(c.PerUserLimit) {
+				db := l.svcCtx.DB.WithContext(l.ctx)
+				usage := db.Model(&model.CouponUsage{}).Where("coupon_id = ?", c.ID)
+				if authCustomer != nil {
+					orders := db.Model(&model.Order{}).Select("id").Where("customer_id = ?", authCustomer.ID)
+					usage = usage.Where("(order_id IN (?) OR (customer_phone <> '' AND customer_phone = ?))", orders, req.CustomerPhone)
+				} else {
+					usage = usage.Where("customer_phone = ?", req.CustomerPhone)
+				}
+				if err := usage.Count(&usedCount).Error; err != nil || usedCount >= int64(c.PerUserLimit) {
 					valid = false
 				}
 			}
@@ -877,10 +902,8 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 	}
 
 	// Recalculate customer loyalty tier if paid
-	if (createdOrder.Status == model.OrderPaid || createdOrder.Status == model.OrderCompleted) && createdOrder.CustomerPhone != "" {
-		go func(phone string) {
-			_ = loyalty.RecalculateByPhone(context.Background(), l.svcCtx.DB, phone)
-		}(createdOrder.CustomerPhone)
+	if createdOrder.Status == model.OrderPaid || createdOrder.Status == model.OrderCompleted {
+		l.refreshOrderLoyalty(&createdOrder)
 	}
 
 	// Dispatch Pattern SMS upon instant delivery & completion
@@ -1460,11 +1483,7 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		CreatedAt:       now,
 	})
 
-	if fullOrder.CustomerPhone != "" {
-		go func(phone string) {
-			_ = loyalty.RecalculateByPhone(context.Background(), l.svcCtx.DB, phone)
-		}(fullOrder.CustomerPhone)
-	}
+	l.refreshOrderLoyalty(&fullOrder)
 
 	if fullOrder.Status == model.OrderCompleted && fullOrder.CustomerPhone != "" {
 		payload := ""
