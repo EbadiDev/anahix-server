@@ -2,6 +2,10 @@ package smsir
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -25,46 +29,39 @@ func TestNormalizeMobile(t *testing.T) {
 	}
 }
 
-func TestSimulatorSendPattern(t *testing.T) {
-	c := NewClient()
+func TestVerifyContract(t *testing.T) {
 	ctx := context.Background()
-
-	// Empty apiKey should use simulator mode without failing
-	res, err := c.SendPattern(ctx, "", "09121234567", 100001, []VerifyParameter{
-		{Name: "Order", Value: "ORD-1234"},
-		{Name: "Prompt", Value: "لطفا کد را وارد کنید"},
-	})
-	if err != nil {
-		t.Fatalf("expected simulator pattern send to succeed, got: %v", err)
-	}
-	if res.MessageID == 0 {
-		t.Errorf("expected non-zero MessageID in simulator")
-	}
-}
-
-func TestSimulatorSendVerify(t *testing.T) {
 	c := NewClient()
-	ctx := context.Background()
-
-	// Empty apiKey should use simulator mode without failing
-	res, err := c.SendVerify(ctx, "", "09121234567", 123456, "54321")
-	if err != nil {
-		t.Fatalf("expected simulator to succeed, got: %v", err)
+	if _, err := c.SendVerify(ctx, "", "09121234567", 123, "01234"); err != ErrEmptyAPIKey {
+		t.Fatal(err)
 	}
-	if res.MessageID == 0 {
-		t.Errorf("expected non-zero MessageID in simulator")
+	if _, err := c.SendVerify(ctx, "test", "09oops", 123, "01234"); err != ErrInvalidMobile {
+		t.Fatal(err)
 	}
-}
-
-func TestSimulatorGetCredit(t *testing.T) {
-	c := NewClient()
-	ctx := context.Background()
-
-	cred, err := c.GetCredit(ctx, "")
-	if err != nil {
-		t.Fatalf("expected mock credit to succeed, got: %v", err)
-	}
-	if cred <= 0 {
-		t.Errorf("expected positive mock credit, got %f", cred)
+	for _, tc := range []struct {
+		status int
+		body   string
+		ok     bool
+	}{
+		{200, `{"status":1,"data":{"messageId":123}}`, true},
+		{200, `{"status":1,"data":{}}`, false},
+		{200, `{"status":0,"message":"secret"}`, false},
+		{429, `{"status":1,"data":{"messageId":123}}`, false},
+		{502, "invalid", false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var v VerifyRequest
+			if r.Method != "POST" || r.URL.Path != "/v1/send/verify" || r.Header.Get("X-API-KEY") != "test" || json.NewDecoder(r.Body).Decode(&v) != nil || v.Mobile != "09121234567" || v.TemplateID != 123 || len(v.Parameters) != 1 || v.Parameters[0] != (VerifyParameter{"CODE", "01234"}) {
+				t.Error("invalid SMS.ir request")
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		}))
+		c.baseURL = srv.URL + "/v1"
+		_, err := c.SendVerify(ctx, "test", "+۹۸۹۱۲۱۲۳۴۵۶۷", 123, "01234")
+		srv.Close()
+		if (err == nil) != tc.ok {
+			t.Errorf("response %s: %v", tc.body, err)
+		}
 	}
 }

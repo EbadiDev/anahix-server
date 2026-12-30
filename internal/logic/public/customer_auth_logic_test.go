@@ -2,6 +2,9 @@ package public
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/EbadiDev/anahix-server/internal/config"
@@ -13,6 +16,11 @@ import (
 	"gorm.io/gorm"
 )
 
+type otpTransport struct{}
+
+func (otpTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"status":1,"data":{"messageId":123}}`))}, nil
+}
 func setupTestDB(t *testing.T) *svc.ServiceContext {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -35,6 +43,11 @@ func setupTestDB(t *testing.T) *svc.ServiceContext {
 		Value:    "100000",
 	})
 
+	for k, v := range map[string]string{"sms_enabled": "true", "smsir_api_key": "test-only", "smsir_template_otp": "12345"} {
+		if err := db.Create(&model.SystemSetting{Category: "sms", Key: k, Value: v}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	cfg := &config.Config{
 		JWT: config.JWTConfig{
 			AccessSecret:      "test-secret-key-1234567890",
@@ -45,7 +58,7 @@ func setupTestDB(t *testing.T) *svc.ServiceContext {
 	svcCtx := &svc.ServiceContext{
 		DB:          db,
 		Config:      cfg,
-		SMSIRClient: smsir.NewClient(),
+		SMSIRClient: smsir.NewClientWithTransport(otpTransport{}),
 	}
 
 	return svcCtx

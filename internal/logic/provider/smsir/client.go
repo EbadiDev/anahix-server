@@ -9,7 +9,7 @@ import (
 	"io"
 
 	"net/http"
-	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -31,9 +31,13 @@ type Client struct {
 }
 
 func NewClient() *Client {
+	return NewClientWithTransport(nil)
+}
+
+func NewClientWithTransport(rt http.RoundTripper) *Client {
 	return &Client{
 		httpClient: &http.Client{
-			Timeout: DefaultTimeout,
+			Timeout: DefaultTimeout, Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		baseURL: BaseURL,
 	}
@@ -86,14 +90,18 @@ type MessageStatusData struct {
 	DeliveryDateTime *int64  `json:"deliveryDateTime"`
 }
 
-// NormalizeMobile ensures mobile starts with 09 or standard 11-digit Iranian format
-func isProductionEnv() bool {
-	env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
-	return env == "production" || env == "prod"
-}
+var mobilePattern = regexp.MustCompile("^09[0-9]{9}$")
 
 func NormalizeMobile(mobile string) string {
-	m := strings.TrimSpace(mobile)
+	m := strings.Map(func(r rune) rune {
+		switch {
+		case r >= '۰' && r <= '۹':
+			return '0' + r - '۰'
+		case r >= '٠' && r <= '٩':
+			return '0' + r - '٠'
+		}
+		return r
+	}, strings.TrimSpace(mobile))
 	m = strings.ReplaceAll(m, " ", "")
 	m = strings.ReplaceAll(m, "-", "")
 	if strings.HasPrefix(m, "+98") {
@@ -109,7 +117,7 @@ func NormalizeMobile(mobile string) string {
 // SendPattern dispatches high-priority pattern/template SMS using SMS.ir Verify endpoint
 func (c *Client) SendPattern(ctx context.Context, apiKey string, mobile string, templateID int, parameters []VerifyParameter) (*VerifyResultData, error) {
 	normMobile := NormalizeMobile(mobile)
-	if normMobile == "" {
+	if !mobilePattern.MatchString(normMobile) {
 		return nil, ErrInvalidMobile
 	}
 
@@ -119,14 +127,7 @@ func (c *Client) SendPattern(ctx context.Context, apiKey string, mobile string, 
 
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		if isProductionEnv() {
-			return nil, ErrEmptyAPIKey
-		}
-		// Development fallback: succeed without logging OTP parameters.
-		return &VerifyResultData{
-			MessageID: time.Now().Unix(),
-			Cost:      1.0,
-		}, nil
+		return nil, ErrEmptyAPIKey
 	}
 
 	payload := VerifyRequest{
@@ -182,7 +183,7 @@ func (c *Client) SendPattern(ctx context.Context, apiKey string, mobile string, 
 // SendVerify dispatches high-priority OTP code using SMS.ir Verify endpoint
 func (c *Client) SendVerify(ctx context.Context, apiKey string, mobile string, templateID int, code string) (*VerifyResultData, error) {
 	return c.SendPattern(ctx, apiKey, mobile, templateID, []VerifyParameter{
-		{Name: "Code", Value: code},
+		{Name: "CODE", Value: code},
 	})
 }
 
@@ -190,14 +191,7 @@ func (c *Client) SendVerify(ctx context.Context, apiKey string, mobile string, t
 func (c *Client) SendBulk(ctx context.Context, apiKey string, lineNumber int64, message string, mobiles []string) (*BulkResultData, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		if isProductionEnv() {
-			return nil, ErrEmptyAPIKey
-		}
-		return &BulkResultData{
-			PackID:     "simulated-pack-id",
-			MessageIDs: []int64{time.Now().Unix()},
-			Cost:       float64(len(mobiles)),
-		}, nil
+		return nil, ErrEmptyAPIKey
 	}
 
 	normalizedMobiles := make([]string, 0, len(mobiles))
@@ -254,7 +248,7 @@ func (c *Client) SendBulk(ctx context.Context, apiKey string, lineNumber int64, 
 // GetCredit checks remaining account balance
 func (c *Client) GetCredit(ctx context.Context, apiKey string) (float64, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		return 1000.0, nil // Mock balance
+		return 0, ErrEmptyAPIKey
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/credit", nil)
@@ -292,7 +286,7 @@ func (c *Client) GetCredit(ctx context.Context, apiKey string) (float64, error) 
 // GetLines lists available sender lines
 func (c *Client) GetLines(ctx context.Context, apiKey string) ([]int64, error) {
 	if strings.TrimSpace(apiKey) == "" {
-		return []int64{30004505000017, 10002155613464}, nil
+		return nil, ErrEmptyAPIKey
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/line", nil)

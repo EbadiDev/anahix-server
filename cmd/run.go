@@ -379,14 +379,14 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 		{
 			Category: "sms",
 			Key:      "smsir_template_id",
-			Value:    "100000",
+			Value:    "",
 			Type:     "string",
 			Desc:     "شناسه قالب پیامک تایید OTP در سامانه پیامک",
 		},
 		{
 			Category: "sms",
 			Key:      "smsir_template_otp",
-			Value:    "100000",
+			Value:    "",
 			Type:     "string",
 			Desc:     "شناسه الگوی خوش‌آمدگویی و ورود OTP",
 		},
