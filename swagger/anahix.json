@@ -582,7 +582,6 @@
           "type": "string"
         },
         "customer_phone": {
-          "description": "Required for guests only. Authenticated orders use the customer profile and support email-only accounts.",
           "type": "string"
         },
         "customer_email": {
