@@ -359,19 +359,10 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 					valid = false
 				}
 			}
-			if c.PerUserLimit > 0 {
-				var usedCount int64
-				db := l.svcCtx.DB.WithContext(l.ctx)
-				usage := db.Model(&model.CouponUsage{}).Where("coupon_id = ?", c.ID)
-				if authCustomer != nil {
-					orders := db.Model(&model.Order{}).Select("id").Where("customer_id = ?", authCustomer.ID)
-					usage = usage.Where("(order_id IN (?) OR (customer_phone <> '' AND customer_phone = ?))", orders, req.CustomerPhone)
-				} else {
-					usage = usage.Where("customer_phone = ?", req.CustomerPhone)
-				}
-				if err := usage.Count(&usedCount).Error; err != nil || usedCount >= int64(c.PerUserLimit) {
-					valid = false
-				}
+			if message, err := couponLimitMessage(l.svcCtx.DB.WithContext(l.ctx), &c, req.AuthCustomerID); err != nil {
+				return nil, err
+			} else if message != "" {
+				return nil, xerr.NewErrMsg(message)
 			}
 			if valid {
 				if c.DiscountType == model.DiscountTypePercentage {
@@ -388,6 +379,10 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 				appliedCoupon = &c
 			}
 		}
+		if appliedCoupon == nil {
+			return nil, xerr.NewErrMsg("کد تخفیف برای این سفارش معتبر نیست")
+		}
+		req.CouponCode = appliedCoupon.Code
 	}
 
 	// 4. Resolve Dynamic Customer Loyalty Tier & VIP Automatic Discount
@@ -798,7 +793,7 @@ func (l *OrderLogic) CreateOrder(req *types.CreateOrderRequest) (*types.CreateOr
 
 		// Coupon usage and referral commission are recorded exactly once for paid orders
 		if isPaid {
-			if err := l.applyCouponUsage(tx, appliedCoupon, req.CustomerPhone, orderID, couponDiscountToman, now); err != nil {
+			if err := l.applyCouponUsage(tx, appliedCoupon, orderID, couponDiscountToman, now); err != nil {
 				return err
 			}
 			var payingID *uuid.UUID
@@ -1364,7 +1359,7 @@ func (l *OrderLogic) VerifyPayPingCallback(req *types.PayPingCallbackRequest) (*
 		if err := l.decrementManualStock(tx, &fullOrder); err != nil {
 			return err
 		}
-		if err := l.applyCouponUsageByCode(tx, fullOrder.CouponCode, fullOrder.CustomerPhone, fullOrder.ID, fullOrder.DiscountAmountToman, now); err != nil {
+		if err := l.applyCouponUsageByCode(tx, fullOrder.CouponCode, fullOrder.ID, fullOrder.DiscountAmountToman, now); err != nil {
 			return err
 		}
 		var custID *uuid.UUID

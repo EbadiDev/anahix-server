@@ -75,9 +75,9 @@ func TestCouponValidationLogic(t *testing.T) {
 
 	// 1. Valid application on 1,000,000 Toman -> 200,000 Toman discount
 	res, err := couponLogic.ValidateCoupon(&types.ValidateCouponRequest{
-		Code:          "TEST20",
-		SubtotalToman: 1000000,
-		CustomerPhone: cust.Phone,
+		Code:           "TEST20",
+		SubtotalToman:  1000000,
+		AuthCustomerID: &cust.ID,
 	})
 	assert.NoError(t, err)
 	assert.True(t, res.Valid)
@@ -86,9 +86,9 @@ func TestCouponValidationLogic(t *testing.T) {
 
 	// 2. Minimum amount not met (400,000 < 500,000)
 	resMin, err := couponLogic.ValidateCoupon(&types.ValidateCouponRequest{
-		Code:          "TEST20",
-		SubtotalToman: 400000,
-		CustomerPhone: cust.Phone,
+		Code:           "TEST20",
+		SubtotalToman:  400000,
+		AuthCustomerID: &cust.ID,
 	})
 	assert.NoError(t, err)
 	assert.False(t, resMin.Valid)

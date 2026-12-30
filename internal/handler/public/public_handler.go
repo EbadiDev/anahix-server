@@ -316,6 +316,9 @@ func (h *PublicHandler) ValidateCoupon(c *gin.Context) {
 		return
 	}
 
+	if id, err := uuid.Parse(c.GetString("customer_id")); err == nil {
+		req.AuthCustomerID = &id
+	}
 	l := public.NewCouponLogic(c.Request.Context(), h.svcCtx)
 	resp, err := l.ValidateCoupon(&req)
 	result.HttpResult(c, resp, err)

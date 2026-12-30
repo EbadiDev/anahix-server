@@ -775,10 +775,10 @@ type SendTestSMSRequest struct {
 // Coupon DTOs
 
 type ValidateCouponRequest struct {
-	Code          string `json:"code" binding:"required"`
-	SubtotalToman int64  `json:"subtotal_toman" binding:"required"`
-	CustomerPhone string `json:"customer_phone"`
-	Category      string `json:"category"`
+	Code           string     `json:"code" binding:"required"`
+	SubtotalToman  int64      `json:"subtotal_toman" binding:"required"`
+	AuthCustomerID *uuid.UUID `json:"-"`
+	Category       string     `json:"category"`
 }
 
 type ValidateCouponResponse struct {

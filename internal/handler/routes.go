@@ -163,7 +163,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 		coupons := api.Group("/coupons")
 		{
 			coupons.GET("", pubHandler.ListPublicCoupons)
-			coupons.POST("/validate", middleware.RateLimitByIP(30, time.Minute), pubHandler.ValidateCoupon)
+			coupons.POST("/validate", middleware.RateLimitByIP(30, time.Minute), middleware.CustomerOptionalAuthMiddleware(svcCtx.Config.JWT.AccessSecret, svcCtx.DB), pubHandler.ValidateCoupon)
 		}
 
 		// VIP Club & Loyalty Tiers

@@ -15,7 +15,7 @@ import (
 
 // applyCouponUsage increments a coupon's usage counter and records the
 // coupon_usages row idempotently (at most once per order).
-func (l *OrderLogic) applyCouponUsage(tx *gorm.DB, coupon *model.Coupon, customerPhone string, orderID uuid.UUID, discountToman int64, now time.Time) error {
+func (l *OrderLogic) applyCouponUsage(tx *gorm.DB, coupon *model.Coupon, orderID uuid.UUID, discountToman int64, now time.Time) error {
 	if coupon == nil {
 		return nil
 	}
@@ -39,14 +39,13 @@ func (l *OrderLogic) applyCouponUsage(tx *gorm.DB, coupon *model.Coupon, custome
 	return tx.Create(&model.CouponUsage{
 		ID:            uuid.New(),
 		CouponID:      coupon.ID,
-		CustomerPhone: customerPhone,
 		OrderID:       orderID,
 		DiscountToman: discountToman,
 		CreatedAt:     now,
 	}).Error
 }
 
-func (l *OrderLogic) applyCouponUsageByCode(tx *gorm.DB, code, customerPhone string, orderID uuid.UUID, discountToman int64, now time.Time) error {
+func (l *OrderLogic) applyCouponUsageByCode(tx *gorm.DB, code string, orderID uuid.UUID, discountToman int64, now time.Time) error {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	if code == "" {
 		return nil
@@ -58,7 +57,7 @@ func (l *OrderLogic) applyCouponUsageByCode(tx *gorm.DB, code, customerPhone str
 		}
 		return err
 	}
-	return l.applyCouponUsage(tx, &coupon, customerPhone, orderID, discountToman, now)
+	return l.applyCouponUsage(tx, &coupon, orderID, discountToman, now)
 }
 
 // applyReferralCommission records a referral link/commission once per order and

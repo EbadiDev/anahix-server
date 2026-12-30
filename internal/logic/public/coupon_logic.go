@@ -10,7 +10,27 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+func couponLimitMessage(db *gorm.DB, coupon *model.Coupon, customerID *uuid.UUID) (string, error) {
+	if coupon.PerUserLimit <= 0 {
+		return "", nil
+	}
+	if customerID == nil {
+		return "برای استفاده از این کد تخفیف وارد حساب خود شوید", nil
+	}
+	orders := db.Model(&model.Order{}).Select("id").Where("customer_id = ?", *customerID)
+	var used int64
+	if err := db.Model(&model.CouponUsage{}).Where("coupon_id = ? AND order_id IN (?)", coupon.ID, orders).Count(&used).Error; err != nil {
+		return "", xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if used >= int64(coupon.PerUserLimit) {
+		return "سقف استفاده از این کد تخفیف برای حساب شما تکمیل شده است", nil
+	}
+	return "", nil
+}
 
 type CouponLogic struct {
 	ctx    context.Context
@@ -85,18 +105,10 @@ func (l *CouponLogic) ValidateCoupon(req *types.ValidateCouponRequest) (*types.V
 	}
 
 	// 5. Per-User Usage check
-	if req.CustomerPhone != "" && coupon.PerUserLimit > 0 {
-		var userUsageCount int64
-		l.svcCtx.DB.WithContext(l.ctx).Model(&model.CouponUsage{}).
-			Where("coupon_id = ? AND customer_phone = ?", coupon.ID, req.CustomerPhone).
-			Count(&userUsageCount)
-		if int(userUsageCount) >= coupon.PerUserLimit {
-			return &types.ValidateCouponResponse{
-				Valid:   false,
-				Code:    code,
-				Message: "شما قبلاً از این کد تخفیف استفاده کرده‌اید",
-			}, nil
-		}
+	if message, err := couponLimitMessage(l.svcCtx.DB.WithContext(l.ctx), &coupon, req.AuthCustomerID); err != nil {
+		return nil, err
+	} else if message != "" {
+		return &types.ValidateCouponResponse{Code: code, Message: message}, nil
 	}
 
 	// Calculate discount

@@ -130,8 +130,24 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	}); err == nil {
 		t.Fatal("guest checkout accepted email alone")
 	}
+	coupon := model.Coupon{Code: "ACCOUNT10", DiscountType: model.DiscountTypePercentage, DiscountValue: 10, PerUserLimit: 1, IsActive: true}
+	if err := svcCtx.DB.Create(&coupon).Error; err != nil {
+		t.Fatal(err)
+	}
+	preview := func(id *uuid.UUID, want bool) {
+		t.Helper()
+		response, err := public.NewCouponLogic(ctx, svcCtx).ValidateCoupon(&types.ValidateCouponRequest{
+			Code: coupon.Code, SubtotalToman: 1450000, AuthCustomerID: id,
+		})
+		if err != nil || response.Valid != want {
+			t.Fatalf("expected coupon validity %t, got %+v (%v)", want, response, err)
+		}
+	}
+	preview(nil, false)
+	preview(&c2.ID, true)
 	order2, err := publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
 		ProductID:      prodID.String(),
+		CouponCode:     coupon.Code,
 		AuthCustomerID: &c2.ID,
 		PaymentMethod:  "balance",
 	})
@@ -148,6 +164,15 @@ func TestInstantLinkOrderAndAtomicStockAllocation(t *testing.T) {
 	if emailOrder.CustomerPhone != "" || emailOrder.CustomerEmail != c2.Email || emailOrder.CustomerID == nil || *emailOrder.CustomerID != c2.ID {
 		t.Fatal("email checkout lost account identity or included a synthetic phone")
 	}
+	if order2.TotalAmountToman != 1305000 {
+		t.Fatal("email-only checkout did not apply coupon")
+	}
+	preview(&c2.ID, false)
+	preview(&c1.ID, true)
+	if err := svcCtx.DB.Model(&c2).Update("phone", "09122222222").Error; err != nil {
+		t.Fatal(err)
+	}
+	preview(&c2.ID, false)
 
 	// 5. Customer 3 places order -> MUST FAIL with OutOfStock!
 	_, err = publicOrderLogic.CreateOrder(&types.CreateOrderRequest{
