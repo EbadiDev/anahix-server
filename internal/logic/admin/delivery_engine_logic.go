@@ -3,9 +3,10 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
-	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,8 @@ import (
 	"github.com/EbadiDev/anahix-server/pkg/exchangerate"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type DeliveryEngineLogic struct {
@@ -51,33 +54,26 @@ func (l *DeliveryEngineLogic) GetInstantDeliverySettings() (*types.InstantDelive
 		maskedKey = "••••••••"
 	}
 
-	// Resolve exchange rate using SwapWallet Dual-Priority Engine
-	ratePriority := "manual"
-	var vnSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
-		ratePriority = vnSetting.Value
-	}
-	var usdRateSetting model.SystemSetting
-	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
-		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
-			usdRate = val
-		}
-	}
-	effectiveRate, _, _ := exchangerate.GetDefaultClient().ResolveRate(ratePriority, usdRate)
-
+	effectiveRate := l.getEffectiveRate()
 	balanceUSDT := 0.0
 	rateLimit := 60
 	statusMsg := "کلید اتصال مخزن تحویل آنی هنوز تنظیم نشده است"
 
 	if hasKey {
-		balResp, err := l.svcCtx.FulfillmentProvider.GetBalance(apiKey)
-		if err != nil {
-			statusMsg = fmt.Sprintf("خطا در استعلام حساب مخزن تحویل آنی: %v", err)
-		} else {
-			balanceUSDT = balResp.BalanceUSDT
-			rateLimit = balResp.RateLimitPerMin
-			statusMsg = fmt.Sprintf("اتصال موفق (وضعیت: %s | سقف: %d درخواست/دقیقه)", balResp.Status, rateLimit)
+		var source model.SupplierSource
+		err := l.svcCtx.DB.WithContext(l.ctx).Where(map[string]any{"key": fulfillment.ProviderInsightX}).First(&source).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+		statusMsg = "اتصال بررسی نشده است"
+		if source.Status == "error" {
+			statusMsg = "آخرین اتصال ناموفق بود"
+		} else if source.Status == "connected" {
+			statusMsg = "آخرین اتصال موفق بود"
+		}
+		balanceUSDT = source.BalanceUSD
+		if source.RateLimitPerMin > 0 {
+			rateLimit = source.RateLimitPerMin
 		}
 	}
 
@@ -125,21 +121,7 @@ func (l *DeliveryEngineLogic) ListProviderCatalog() ([]types.ProviderCatalogItem
 		return []types.ProviderCatalogItemDTO{}, nil
 	}
 
-	// Resolve exchange rate
-	var usdRateSetting model.SystemSetting
-	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
-		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
-			usdRate = val
-		}
-	}
-	var vnSetting model.SystemSetting
-	ratePriority := "manual"
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
-		ratePriority = vnSetting.Value
-	}
-	effectiveRate, _, _ := exchangerate.GetDefaultClient().ResolveRate(ratePriority, usdRate)
-
+	effectiveRate := l.getEffectiveRate()
 	// Fetch existing linked products
 	var existingProds []model.Product
 	_ = l.svcCtx.DB.WithContext(l.ctx).Where("external_product_id > 0").Find(&existingProds).Error
@@ -338,22 +320,19 @@ func (l *DeliveryEngineLogic) LinkProductToInsightX(req *types.LinkProductProvid
 
 func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSettingDTO, error) {
 	effectiveRate := l.getEffectiveRate()
-	_ = fulfillment.EnsureDefaultSources(l.svcCtx.DB.WithContext(l.ctx))
+	if err := fulfillment.EnsureDefaultSources(l.svcCtx.DB.WithContext(l.ctx)); err != nil {
+		return nil, err
+	}
 
 	var sources []model.SupplierSource
-	if err := l.svcCtx.DB.WithContext(l.ctx).Order("priority asc, `key` asc").Find(&sources).Error; err != nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Order("priority asc").Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&sources).Error; err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
-	adapters := map[string]fulfillment.FulfillmentAdapter{}
-	for _, a := range l.svcCtx.FulfillmentManager.ListAdapters() {
-		adapters[a.GetProviderKey()] = a
-	}
-
 	result := make([]types.BotProviderSettingDTO, 0, len(sources))
 	for i := range sources {
 		src := &sources[i]
-		adapter, ok := adapters[src.Adapter]
-		if !ok {
+		adapter, err := l.svcCtx.FulfillmentManager.GetAdapter(src.Adapter)
+		if err != nil || src.Adapter == "" {
 			adapter, _ = l.svcCtx.FulfillmentManager.GetAdapter(src.Key)
 		}
 		baseURL := src.BaseURL
@@ -373,55 +352,21 @@ func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSett
 		}
 
 		statusMsg := "کلید اتصال تنظیم نشده است"
-		isConnected := false
+		isConnected := hasKey && adapter != nil && src.Status == "connected"
+		if hasKey {
+			switch {
+			case adapter == nil:
+				statusMsg = "اتصال این تأمین‌کننده پشتیبانی نمی‌شود"
+			case isConnected:
+				statusMsg = "آخرین اتصال موفق بود"
+			case src.Status == "error":
+				statusMsg = "آخرین اتصال ناموفق بود. اتصال را دوباره آزمایش کنید."
+			default:
+				statusMsg = "اتصال بررسی نشده است"
+			}
+		}
 		balanceUSD := src.BalanceUSD
 		balanceIDR := src.BalanceIDR
-
-		if hasKey && adapter != nil {
-			cfg := fulfillment.ProviderConfig{
-				Key:           src.Adapter,
-				NameFA:        nameFA,
-				Enabled:       src.Enabled,
-				APIKey:        src.APIKey,
-				BaseURL:       baseURL,
-				MarginPercent: src.MarginPercent,
-				Currency:      src.Currency,
-			}
-			if bal, err := adapter.GetBalance(http.DefaultClient, cfg); err != nil {
-				statusMsg = fmt.Sprintf("خطا: %v", err)
-				src.LastError = err.Error()
-				src.Status = "error"
-			} else {
-				balanceUSD = bal.BalanceUSD
-				statusMsg = "اتصال موفق و فعال"
-				isConnected = true
-				src.BalanceUSD = bal.BalanceUSD
-				src.LastError = ""
-				src.Status = "connected"
-				if bal.Raw != nil {
-					if rawBytes, merr := json.Marshal(bal.Raw); merr == nil {
-						var rb struct {
-							Balance struct {
-								IDR float64 `json:"IDR"`
-							} `json:"balance"`
-						}
-						if json.Unmarshal(rawBytes, &rb) == nil {
-							balanceIDR = rb.Balance.IDR
-						}
-					}
-				}
-			}
-			now := time.Now()
-			src.LastBalanceAt = &now
-			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
-				Updates(map[string]interface{}{
-					"balance_usd":     src.BalanceUSD,
-					"balance_idr":     balanceIDR,
-					"status":          src.Status,
-					"last_error":      src.LastError,
-					"last_balance_at": now,
-				}).Error
-		}
 
 		balanceToman := int64(balanceUSD * float64(effectiveRate))
 		result = append(result, types.BotProviderSettingDTO{
@@ -454,22 +399,44 @@ func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSett
 func (l *DeliveryEngineLogic) getEffectiveRate() int64 {
 	ratePriority := "manual"
 	var vnSetting model.SystemSetting
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_rate_priority", "fivesim_rate_priority").First(&vnSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where(map[string]any{"key": []string{"vn_rate_priority", "fivesim_rate_priority"}}).First(&vnSetting).Error; err == nil {
 		ratePriority = vnSetting.Value
 	}
 	var usdRateSetting model.SystemSetting
 	usdRate := int64(95000)
-	if err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` IN (?, ?)", "vn_usd_rate", "fivesim_usd_rate").First(&usdRateSetting).Error; err == nil {
+	if err := l.svcCtx.DB.WithContext(l.ctx).Where(map[string]any{"key": []string{"vn_usd_rate", "fivesim_usd_rate"}}).First(&usdRateSetting).Error; err == nil {
 		if val, err := strconv.ParseInt(usdRateSetting.Value, 10, 64); err == nil {
 			usdRate = val
 		}
+	}
+	if strings.EqualFold(strings.TrimSpace(ratePriority), "manual") && usdRate > 0 {
+		return usdRate
 	}
 	rate, _, _ := exchangerate.GetDefaultClient().ResolveRate(ratePriority, usdRate)
 	return rate
 }
 
+func validateProviderURL(raw, saved, key string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" {
+		return xerr.NewErrMsg("نشانی تأمین‌کننده باید یک نشانی معتبر HTTPS باشد")
+	}
+	if strings.TrimRight(raw, "/") != strings.TrimRight(saved, "/") && key == "" {
+		return xerr.NewErrMsg("برای تغییر نشانی، کلید جدید را وارد کنید")
+	}
+	return nil
+}
+
+func providerKeyInput(value string) string {
+	key := strings.TrimSpace(value)
+	if strings.Contains(key, "•") || strings.Contains(key, "****") {
+		return ""
+	}
+	return key
+}
+
 func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProviderSettingsRequest) error {
-	if req.Key == "" {
+	if strings.TrimSpace(req.Key) == "" {
 		return xerr.NewErrCode(xerr.InvalidParams)
 	}
 	key := strings.ToLower(strings.TrimSpace(req.Key))
@@ -478,8 +445,11 @@ func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProv
 	}
 
 	var src model.SupplierSource
-	err := l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", key).First(&src).Error
+	err := l.svcCtx.DB.WithContext(l.ctx).Where(map[string]any{"key": key}).First(&src).Error
 	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return xerr.NewErrCode(xerr.DatabaseError)
+		}
 		if _, derr := l.svcCtx.FulfillmentManager.GetAdapter(key); derr != nil {
 			return xerr.NewErrMsg("تامین‌کننده یافت نشد")
 		}
@@ -495,11 +465,17 @@ func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProv
 	if req.Enabled != nil {
 		src.Enabled = *req.Enabled
 	}
-	if req.APIKey != "" {
-		src.APIKey = req.APIKey
+	oldKey, oldURL, oldProxy, oldCurrency := src.APIKey, src.BaseURL, src.ProxyURL, src.Currency
+	if key := providerKeyInput(req.APIKey); key != "" {
+		src.APIKey = key
 	}
 	if req.BaseURL != "" {
-		src.BaseURL = req.BaseURL
+		src.BaseURL = strings.TrimSpace(req.BaseURL)
+	}
+	if src.BaseURL != "" || req.BaseURL != "" || src.APIKey != "" {
+		if err := validateProviderURL(src.BaseURL, oldURL, providerKeyInput(req.APIKey)); err != nil {
+			return err
+		}
 	}
 	if req.ProxyURL != nil {
 		src.ProxyURL = strings.TrimSpace(*req.ProxyURL)
@@ -520,6 +496,10 @@ func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProv
 		src.Priority = *req.Priority
 	}
 
+	if src.APIKey != oldKey || src.BaseURL != oldURL || src.ProxyURL != oldProxy || src.Currency != oldCurrency {
+		src.Status, src.LastError, src.LastBalanceAt = "new", "", nil
+		src.BalanceUSD, src.BalanceIDR = 0, 0
+	}
 	if src.ID == uuid.Nil {
 		if err := l.svcCtx.DB.WithContext(l.ctx).Create(&src).Error; err != nil {
 			return xerr.NewErrCode(xerr.DatabaseError)
@@ -531,7 +511,7 @@ func (l *DeliveryEngineLogic) UpdateBotProviderSettings(req *types.UpdateBotProv
 }
 
 func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProviderConnectionRequest) (*types.TestBotProviderConnectionResponse, error) {
-	if req.Key == "" {
+	if strings.TrimSpace(req.Key) == "" {
 		return nil, xerr.NewErrCode(xerr.InvalidParams)
 	}
 
@@ -545,8 +525,11 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 		}, nil
 	}
 
-	stored, _ := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), req.Key)
-	apiKey := req.APIKey
+	stored, err := fulfillment.LoadProviderConfig(l.svcCtx.DB.WithContext(l.ctx), req.Key)
+	if err != nil {
+		return nil, err
+	}
+	apiKey := providerKeyInput(req.APIKey)
 	if apiKey == "" {
 		apiKey = stored.APIKey
 	}
@@ -566,6 +549,13 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 		baseURL = adapter.GetDefaultBaseURL()
 	}
 
+	savedURL := stored.BaseURL
+	if savedURL == "" {
+		savedURL = adapter.GetDefaultBaseURL()
+	}
+	if err := validateProviderURL(baseURL, savedURL, providerKeyInput(req.APIKey)); err != nil {
+		return nil, err
+	}
 	cfg := fulfillment.ProviderConfig{
 		Key:      req.Key,
 		APIKey:   apiKey,
@@ -573,15 +563,39 @@ func (l *DeliveryEngineLogic) TestBotProviderConnection(req *types.TestBotProvid
 		Currency: stored.Currency,
 	}
 
-	bal, err := adapter.GetBalance(http.DefaultClient, cfg)
-	if err != nil {
+	bal, err := l.svcCtx.FulfillmentManager.GetBalance(req.Key, cfg)
+	// A trial with unsaved credentials must not overwrite the saved account balance.
+	if apiKey == stored.APIKey && (baseURL == stored.BaseURL || (stored.BaseURL == "" && baseURL == adapter.GetDefaultBaseURL())) {
+		updates := map[string]any{"status": "error", "last_error": "اتصال به تأمین‌کننده ناموفق بود"}
+		if err == nil && bal != nil {
+			updates["status"], updates["last_error"] = "connected", ""
+			updates["balance_usd"], updates["last_balance_at"] = bal.BalanceUSD, time.Now()
+			var raw struct {
+				Balance struct {
+					IDR *float64 `json:"IDR"`
+				} `json:"balance"`
+			}
+			if data, marshalErr := json.Marshal(bal.Raw); marshalErr == nil && json.Unmarshal(data, &raw) == nil && raw.Balance.IDR != nil {
+				updates["balance_idr"] = *raw.Balance.IDR
+			}
+		}
+		if dbErr := l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where(map[string]any{"key": req.Key}).Updates(updates).Error; dbErr != nil {
+			return nil, xerr.NewErrCode(xerr.DatabaseError)
+		}
+	}
+	if err != nil || bal == nil {
 		return &types.TestBotProviderConnectionResponse{
-			Success:     false,
-			IsConnected: false,
-			Message:     fmt.Sprintf("خطا در اتصال به ربات: %v", err),
+			Success: false, IsConnected: false, Message: "اتصال ناموفق بود. کلید و نشانی تأمین‌کننده را بررسی کنید.",
 		}, nil
 	}
 
+	if req.Key == fulfillment.ProviderPixVerify {
+		message := "اتصال موفق بود. واحد موجودی اعتبار است."
+		if raw, ok := bal.Raw.(map[string]any); ok && raw["api_usable_balance"] != nil {
+			message = fmt.Sprintf("اتصال موفق بود. موجودی قابل استفاده: %v اعتبار", raw["api_usable_balance"])
+		}
+		return &types.TestBotProviderConnectionResponse{Success: true, IsConnected: true, Message: message}, nil
+	}
 	balanceToman := int64(bal.BalanceUSD * float64(effectiveRate))
 	return &types.TestBotProviderConnectionResponse{
 		Success:      true,
@@ -602,8 +616,6 @@ func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh boo
 		return nil, fmt.Errorf("کلید API برای تامین‌کننده %s تنظیم نشده است", providerKey)
 	}
 
-	var src model.SupplierSource
-	_ = l.svcCtx.DB.WithContext(l.ctx).Where("`key` = ?", providerKey).First(&src).Error
 	defaults := pricing.Effective{
 		MarginPercent: cfg.MarginPercent,
 		RoundingStep:  500,
@@ -612,16 +624,17 @@ func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh boo
 
 	items, err := l.svcCtx.FulfillmentManager.GetCatalog(providerKey, cfg, forceRefresh)
 	if err != nil {
-		if src.ID != uuid.Nil {
-			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
-				Updates(map[string]interface{}{"status": "error", "last_error": err.Error()}).Error
+		if dbErr := l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where(map[string]any{"key": providerKey}).Updates(map[string]any{"status": "error", "last_error": "دریافت کاتالوگ ناموفق بود"}).Error; dbErr != nil {
+			return nil, errors.Join(err, dbErr)
 		}
 		return nil, err
 	}
 
 	// Fetch existing products in Anahix to mark which items are already linked
 	var products []model.Product
-	_ = l.svcCtx.DB.WithContext(l.ctx).Select("id, title_fa, external_provider, external_product_id, external_product_id_str").Find(&products).Error
+	if err := l.svcCtx.DB.WithContext(l.ctx).Select("id, title_fa, external_provider, external_product_id, external_product_id_str").Find(&products).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
 	linkedMap := make(map[string][]string)
 	for _, prod := range products {
 		if prod.ExternalProvider == providerKey || (prod.ExternalProvider == "third_party_api" && providerKey == fulfillment.ProviderInsightX) || (prod.ExternalProvider == "" && providerKey == fulfillment.ProviderInsightX) {
@@ -635,6 +648,8 @@ func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh boo
 		}
 	}
 
+	// GetCatalog may return the manager's shared cached slice.
+	items = append([]fulfillment.ProviderProductDTO{}, items...)
 	for i := range items {
 		_, priceToman := pricing.Calculate(items[i].PriceUSD, effectiveRate, eff)
 		items[i].PriceToman = priceToman
@@ -644,50 +659,63 @@ func (l *DeliveryEngineLogic) GetBotCatalog(providerKey string, forceRefresh boo
 		}
 	}
 
-	_ = l.upsertSupplierProducts(providerKey, items)
-	if src.ID != uuid.Nil {
-		now := time.Now()
-		_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierSource{}).Where("id = ?", src.ID).
-			Updates(map[string]interface{}{"status": "connected", "last_error": "", "last_sync_at": now}).Error
+	if err := l.upsertSupplierProducts(providerKey, items); err != nil {
+		return nil, err
 	}
-
 	return items, nil
 }
 
 func (l *DeliveryEngineLogic) upsertSupplierProducts(sourceKey string, items []fulfillment.ProviderProductDTO) error {
-	now := time.Now()
-	seen := make([]string, 0, len(items))
+	rows := make([]model.SupplierProduct, 0, len(items))
+	indexes := make(map[string]int, len(items))
 	for _, it := range items {
-		seen = append(seen, it.ID)
-		tiersJSON, _ := json.Marshal(it.Tiers)
-		var sp model.SupplierProduct
-		err := l.svcCtx.DB.WithContext(l.ctx).Where("source_key = ? AND external_id = ?", sourceKey, it.ID).First(&sp).Error
-		if err == nil {
-			_ = l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierProduct{}).Where("id = ?", sp.ID).
-				Updates(map[string]interface{}{
-					"name": it.Name, "description": it.Description, "delivery_kind": it.DeliveryKind,
-					"warranty": it.Warranty, "stock": it.Stock, "shop_stock": it.ShopStock,
-					"can_buy_idr": it.CanBuyIDR, "can_buy_usd": it.CanBuyUSD, "currency": it.Currency,
-					"cost_usd": it.PriceUSD, "shop_price_usd": it.ShopPriceUSD,
-					"tiers_json": string(tiersJSON), "is_active": true, "price_toman": it.PriceToman,
-					"last_seen_at": now, "updated_at": now,
-				}).Error
-			continue
+		if strings.TrimSpace(it.ID) == "" {
+			return xerr.NewErrMsg("شناسه محصول تأمین‌کننده خالی است")
 		}
-		_ = l.svcCtx.DB.WithContext(l.ctx).Create(&model.SupplierProduct{
+		tiers, err := json.Marshal(it.Tiers)
+		if err != nil {
+			return fmt.Errorf("marshal supplier tiers: %w", err)
+		}
+		row := model.SupplierProduct{
 			SourceKey: sourceKey, ExternalID: it.ID, Name: it.Name, Description: it.Description,
 			DeliveryKind: it.DeliveryKind, Warranty: it.Warranty, Stock: it.Stock, ShopStock: it.ShopStock,
 			CanBuyIDR: it.CanBuyIDR, CanBuyUSD: it.CanBuyUSD, CostCurrency: it.Currency,
 			CostUSD: it.PriceUSD, PriceToman: it.PriceToman, ShopPriceUSD: it.ShopPriceUSD,
-			TiersJSON: string(tiersJSON), IsActive: true, LastSeenAt: now,
-		}).Error
+			TiersJSON: string(tiers), IsActive: true,
+		}
+		// PostgreSQL cannot update one conflict target twice in the same insert.
+		if i, ok := indexes[it.ID]; ok {
+			rows[i] = row
+			continue
+		}
+		indexes[it.ID] = len(rows)
+		rows = append(rows, row)
 	}
-	q := l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierProduct{}).Where("source_key = ?", sourceKey)
-	if len(seen) > 0 {
-		q = q.Where("external_id NOT IN ?", seen)
-	}
-	_ = q.Update("is_active", false).Error
-	return nil
+	return l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock the source first to serialize concurrent snapshots for this provider.
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		if err := tx.Model(&model.SupplierSource{}).Where(map[string]any{"key": sourceKey}).Updates(map[string]any{"status": "connected", "last_error": "", "last_sync_at": now}).Error; err != nil {
+			return err
+		}
+		for i := range rows {
+			rows[i].LastSeenAt = now
+		}
+		if len(rows) > 0 {
+			conflict := clause.OnConflict{
+				Columns:   []clause.Column{{Name: "source_key"}, {Name: "external_id"}},
+				UpdateAll: true,
+			}
+			// Keep each statement below SQLite's legacy 999-parameter limit.
+			if err := tx.Omit("CostAmount", "ShopPriceIDR", "RawJSON").Clauses(conflict).CreateInBatches(&rows, 40).Error; err != nil {
+				return err
+			}
+		}
+		stale := tx.Model(&model.SupplierProduct{}).Where("source_key = ? AND is_active = ?", sourceKey, true)
+		if len(rows) > 0 {
+			stale = stale.Where("last_seen_at IS NULL OR last_seen_at <> ?", now)
+		}
+		return stale.Update("is_active", false).Error
+	})
 }
 
 func (l *DeliveryEngineLogic) ListSupplierProducts(sourceKey string) ([]model.SupplierProduct, error) {
@@ -707,6 +735,12 @@ func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductReques
 		return nil, xerr.NewErrCode(xerr.InvalidParams)
 	}
 
+	switch strings.ToLower(strings.TrimSpace(req.ProviderKey)) {
+	case fulfillment.ProviderPixVerify:
+		return nil, xerr.NewErrMsg("تا تعیین نرخ تبدیل اعتبار، وارد کردن این محصول امکان‌پذیر نیست")
+	case fulfillment.ProviderNexora:
+		return nil, xerr.NewErrMsg("وارد کردن این محصول تا تأیید قیمت تأمین‌کننده غیرفعال است")
+	}
 	// Check if slug already exists
 	var existing model.Product
 	err := l.svcCtx.DB.WithContext(l.ctx).Where("slug = ?", req.Slug).First(&existing).Error
