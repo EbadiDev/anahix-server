@@ -42,13 +42,19 @@ func resellerRequest(client *http.Client, a FulfillmentAdapter, cfg ProviderConf
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if a.GetProviderKey() == ProviderZentivo {
+	if a.GetProviderKey() == ProviderLynsocial {
+		request.Header.Set("X-Buyer-Key", strings.TrimSpace(cfg.APIKey))
+	} else if a.GetProviderKey() == ProviderZentivo || a.GetProviderKey() == ProviderGeminiAiSub {
 		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
 	} else {
 		request.Header.Set("X-API-Key", strings.TrimSpace(cfg.APIKey))
 	}
 	if key != "" {
-		request.Header.Set("X-Idempotency-Key", key)
+		if a.GetProviderKey() == ProviderLynsocial {
+			request.Header.Set("Idempotency-Key", key)
+		} else {
+			request.Header.Set("X-Idempotency-Key", key)
+		}
 	}
 	c := *client
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
