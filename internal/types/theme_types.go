@@ -33,8 +33,6 @@ type ThemeSettingsResponse struct {
 	FooterServicesJSON           string `json:"footer_services_json,omitempty"`
 	FooterBadgesJSON             string `json:"footer_badges_json,omitempty"`
 	FooterDescription            string `json:"footer_description,omitempty"`
-	SMSApiKey                    string `json:"sms_api_key,omitempty"`
-	SMSLineNumber                string `json:"sms_line_number,omitempty"`
 	ZarinpalMerchantID           string `json:"zarinpal_merchant_id,omitempty"`
 	GoogleClientID               string `json:"google_client_id,omitempty"`
 	GithubClientID               string `json:"github_client_id,omitempty"`
@@ -90,8 +88,6 @@ type UpdateThemeSettingsRequest struct {
 	FooterServicesJSON           string  `json:"footer_services_json,omitempty"`
 	FooterBadgesJSON             string  `json:"footer_badges_json,omitempty"`
 	FooterDescription            string  `json:"footer_description,omitempty"`
-	SMSApiKey                    string  `json:"sms_api_key,omitempty"`
-	SMSLineNumber                string  `json:"sms_line_number,omitempty"`
 	ZarinpalMerchantID           string  `json:"zarinpal_merchant_id,omitempty"`
 	GoogleClientID               string  `json:"google_client_id,omitempty"`
 	GithubClientID               string  `json:"github_client_id,omitempty"`

@@ -735,6 +735,7 @@ type SMSTemplateItem struct {
 }
 
 type SMSSettingsResponse struct {
+	Enabled               bool              `json:"enabled"`
 	Provider              string            `json:"provider"`
 	APIKeyMask            string            `json:"api_key_mask"`
 	LineNumber            string            `json:"line_number"`
@@ -745,12 +746,13 @@ type SMSSettingsResponse struct {
 	TemplateRenewal       string            `json:"template_renewal"`
 	Templates             []SMSTemplateItem `json:"templates"`
 	IsSandbox             bool              `json:"is_sandbox"`
-	LiveCredit            float64           `json:"live_credit"`
+	LiveCredit            *float64          `json:"live_credit"`
 	Lines                 []string          `json:"lines"`
 	TicketSMSMode         string            `json:"ticket_sms_mode"`
 }
 
 type UpdateSMSSettingsRequest struct {
+	Enabled               *bool   `json:"enabled"`
 	APIKey                *string `json:"api_key"`
 	LineNumber            *string `json:"line_number"`
 	TemplateID            *string `json:"template_id"`

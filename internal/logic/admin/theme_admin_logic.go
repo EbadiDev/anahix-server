@@ -32,19 +32,19 @@ func (l *ThemeAdminLogic) GetSettings() (*types.ThemeSettingsResponse, error) {
 	}
 
 	res := &types.ThemeSettingsResponse{
-		DefaultTheme:        "graphite",
-		SiteNameFA:          "",
-		SiteNameEN:          "",
-		SiteSubtitle:        "",
-		EventName:           "عادی",
-		EventActive:         false,
-		PrimaryColor:        "#2563eb",
-		AccentColor:         "#3b82f6",
-		HeaderAnnouncement:  "تمامی سرویس‌ها و شماره‌های مجازی فعال و تحویل آنی برقرار است",
-		EventEffect:         "none",
-		EventIcon:           "sparkles",
-		AuthGoogleEnabled:   true,
-		AuthGithubEnabled:   true,
+		DefaultTheme:                 "graphite",
+		SiteNameFA:                   "",
+		SiteNameEN:                   "",
+		SiteSubtitle:                 "",
+		EventName:                    "عادی",
+		EventActive:                  false,
+		PrimaryColor:                 "#2563eb",
+		AccentColor:                  "#3b82f6",
+		HeaderAnnouncement:           "تمامی سرویس‌ها و شماره‌های مجازی فعال و تحویل آنی برقرار است",
+		EventEffect:                  "none",
+		EventIcon:                    "sparkles",
+		AuthGoogleEnabled:            true,
+		AuthGithubEnabled:            true,
 		AuthPasswordEnabled:          true,
 		AuthEmailEnabled:             true,
 		AuthOTPRequired:              false,
@@ -207,14 +207,6 @@ func (l *ThemeAdminLogic) GetSettings() (*types.ThemeSettingsResponse, error) {
 			res.FooterBadgesJSON = s.Value
 		case "footer_description":
 			res.FooterDescription = s.Value
-		case "sms_api_key":
-			if s.Value != "" {
-				res.SMSApiKey = s.Value
-			}
-		case "sms_line_number":
-			if s.Value != "" {
-				res.SMSLineNumber = s.Value
-			}
 		case "zarinpal_merchant_id":
 			if s.Value != "" {
 				res.ZarinpalMerchantID = s.Value
@@ -502,16 +494,6 @@ func (l *ThemeAdminLogic) UpdateSettings(req *types.UpdateThemeSettingsRequest) 
 	if req.FooterDescription != "" {
 		settingsToUpsert = append(settingsToUpsert, model.SystemSetting{
 			Category: "branding", Key: "footer_description", Value: req.FooterDescription, Type: "string", Desc: "متن توضیحات و معرفی فوتر",
-		})
-	}
-	if req.SMSApiKey != "" {
-		settingsToUpsert = append(settingsToUpsert, model.SystemSetting{
-			Category: "apikeys", Key: "sms_api_key", Value: req.SMSApiKey, Type: "string", Desc: "کلید وب‌سرویس سامانه پیامک",
-		})
-	}
-	if req.SMSLineNumber != "" {
-		settingsToUpsert = append(settingsToUpsert, model.SystemSetting{
-			Category: "apikeys", Key: "sms_line_number", Value: req.SMSLineNumber, Type: "string", Desc: "شماره خط فرستنده پیامک",
 		})
 	}
 	if req.ZarinpalMerchantID != "" {
