@@ -76,6 +76,14 @@ func httpStatusForCode(code uint32) int {
 		return http.StatusBadRequest
 	case xerr.GatewayUnavailable:
 		return http.StatusServiceUnavailable
+	case xerr.VNProviderUnavailable, xerr.VNProviderNotConfigured, xerr.VNProviderBalanceLow, xerr.VNProviderFailed:
+		return http.StatusServiceUnavailable
+	case xerr.VNInsufficientWallet:
+		return http.StatusPaymentRequired
+	case xerr.VNOrderNotFound:
+		return http.StatusNotFound
+	case xerr.VNDisabled, xerr.VNOperatorUnavailable, xerr.VNPriceChanged, xerr.VNOrderInvalidState, xerr.VNWalletDisabled:
+		return http.StatusConflict
 	case xerr.TooManyRequests:
 		return http.StatusTooManyRequests
 	case xerr.DatabaseError, xerr.ERROR:

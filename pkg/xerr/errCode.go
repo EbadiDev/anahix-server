@@ -31,4 +31,18 @@ const (
 	PaymentFailed       uint32 = 40001
 	PaymentVerification uint32 = 40002
 	GatewayUnavailable  uint32 = 40003
+
+	// Virtual Number errors (5SIM)
+	VNDisabled              uint32 = 50001
+	VNProviderUnavailable   uint32 = 50002
+	VNInvalidSelection      uint32 = 50003
+	VNOperatorUnavailable   uint32 = 50004
+	VNPriceChanged          uint32 = 50005
+	VNInsufficientWallet    uint32 = 50006
+	VNProviderNotConfigured uint32 = 50007
+	VNProviderBalanceLow    uint32 = 50008
+	VNOrderNotFound         uint32 = 50009
+	VNOrderInvalidState     uint32 = 50010
+	VNWalletDisabled        uint32 = 50011
+	VNProviderFailed        uint32 = 50012
 )

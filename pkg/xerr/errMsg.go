@@ -23,6 +23,19 @@ var message = map[uint32]string{
 	PaymentFailed:       "پرداخت ناموفق بود",
 	PaymentVerification: "خطا در تایید تراکنش بانکی",
 	GatewayUnavailable:  "درگاه پرداخت در دسترس نیست",
+
+	VNDisabled:              "فروش شماره مجازی موقتاً توسط مدیریت غیرفعال شده است",
+	VNProviderUnavailable:   "سامانه شماره مجازی در دسترس نیست؛ دوباره تلاش کنید",
+	VNInvalidSelection:      "انتخاب شماره مجازی نامعتبر است",
+	VNOperatorUnavailable:   "موجودی این اپراتور تأیید نشد؛ کشور یا اپراتور دیگری را انتخاب کنید",
+	VNPriceChanged:          "قیمت شماره تغییر کرده است؛ دوباره انتخاب کنید",
+	VNInsufficientWallet:    "موجودی کیف پول کافی نیست",
+	VNProviderNotConfigured: "سامانه شماره مجازی پیکربندی نشده است؛ با پشتیبانی تماس بگیرید",
+	VNProviderBalanceLow:    "موجودی حساب تأمین‌کننده کافی نیست؛ با پشتیبانی تماس بگیرید",
+	VNOrderNotFound:         "سفارش شماره مجازی یافت نشد",
+	VNOrderInvalidState:     "وضعیت سفارش اجازه این عملیات را نمی‌دهد",
+	VNWalletDisabled:        "پرداخت از کیف پول فعال نیست",
+	VNProviderFailed:        "خطا در ارتباط با سامانه شماره مجازی؛ دوباره تلاش کنید",
 }
 
 func MapErrMsg(errCode uint32) string {

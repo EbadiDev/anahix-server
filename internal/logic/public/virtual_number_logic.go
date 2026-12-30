@@ -265,7 +265,7 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 	rawProducts, err := l.client.GetProducts()
 	if err != nil || len(rawProducts) == 0 {
 		// Never invent services, availability or prices during upstream outages.
-		return nil, xerr.NewErrMsg("دریافت فهرست شماره‌ها ممکن نشد. دوباره تلاش کنید.")
+		return nil, xerr.NewErrCode(xerr.VNProviderUnavailable)
 	}
 
 	popularMap := make(map[string]int)
@@ -337,14 +337,14 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.VirtualNumberCountryItem, error) {
 	service = strings.ToLower(strings.TrimSpace(service))
 	if !isSafeUpstreamSlug(service) {
-		return nil, errors.New("سرویس انتخابی نامعتبر است")
+		return nil, xerr.NewErrCode(xerr.VNInvalidSelection)
 	}
 
 	_, _, margin, usdRate, _, _ := l.getSettings()
 
 	countriesMap, err := l.client.GetPrices(service)
 	if err != nil {
-		return nil, err
+		return nil, xerr.NewErrCode(xerr.VNProviderUnavailable)
 	}
 
 	var result []types.VirtualNumberCountryItem
@@ -481,7 +481,7 @@ func (l *VirtualNumberLogic) GetCatalog() ([]types.VirtualNumberCatalogItem, err
 		}
 		countries, err := l.ListCountriesForService(service.Slug)
 		if err != nil {
-			return nil, errors.New("استعلام موجودی انجام نشد")
+			return nil, xerr.NewErrCode(xerr.VNProviderUnavailable)
 		}
 		count := 0
 		for _, country := range countries {
@@ -513,7 +513,7 @@ func isSafeUpstreamSlug(s string) bool {
 func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*types.VirtualNumberOrderResponse, error) {
 	enabled, apiKey, margin, usdRate, _, defaultOp := l.getSettings()
 	if !enabled {
-		return nil, errors.New("فروش شماره مجازی موقتاً توسط مدیریت غیرفعال شده است")
+		return nil, xerr.NewErrCode(xerr.VNDisabled)
 	}
 
 	// 1. Resolve authenticated customer identity (never trust body phone).
@@ -523,7 +523,7 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	var customer model.Customer
 	if err := l.svcCtx.DB.WithContext(l.ctx).
 		Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&customer).Error; err != nil {
-		return nil, errors.New("حساب کاربری یافت نشد. لطفاً ابتدا وارد حساب کاربری خود شوید")
+		return nil, xerr.NewErrCodeMsg(xerr.Unauthorized, "حساب کاربری یافت نشد. لطفاً ابتدا وارد حساب کاربری خود شوید")
 	}
 
 	country := strings.ToLower(strings.TrimSpace(req.Country))
@@ -533,28 +533,29 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		operator = strings.ToLower(strings.TrimSpace(defaultOp))
 	}
 	if !isSafeUpstreamSlug(country) || !isSafeUpstreamSlug(service) || !isSafeUpstreamSlug(operator) {
-		return nil, errors.New("پارامترهای انتخاب شماره مجازی نامعتبر است")
+		return nil, xerr.NewErrCodeMsg(xerr.VNInvalidSelection, "پارامترهای انتخاب شماره مجازی نامعتبر است")
 	}
 
 	if !NewPaymentLogic(l.ctx, l.svcCtx).walletAvailable() {
-		return nil, errors.New("پرداخت از کیف پول فعال نیست")
+		return nil, xerr.NewErrCode(xerr.VNWalletDisabled)
 	}
 	prices, err := l.client.GetPrices(service)
 	if err != nil {
-		return nil, errors.New("دریافت قیمت شماره ممکن نشد")
+		return nil, xerr.NewErrCodeMsg(xerr.VNProviderUnavailable, "دریافت قیمت شماره ممکن نشد")
 	}
 	offer, ok := prices[country][operator]
 	if !ok || offer.Count <= 0 || offer.Cost <= 0 {
-		return nil, errors.New("موجودی این اپراتور تأیید نشد")
+		return nil, xerr.NewErrCode(xerr.VNOperatorUnavailable)
 	}
 	quote := numberPrice(offer.Cost, usdRate, margin)
 	if customer.BalanceToman < quote {
-		return nil, errors.New("موجودی کیف پول کافی نیست")
+		return nil, xerr.NewErrCodeMsg(xerr.VNInsufficientWallet,
+			fmt.Sprintf("موجودی کیف پول شما (%d تومان) برای خرید این شماره مجازی (%d تومان) کافی نیست", customer.BalanceToman, quote))
 	}
 	// Call 5SIM user API to buy activation (external call outside DB tx).
 	ord5Sim, err := l.client.BuyActivation(apiKey, country, operator, service)
 	if err != nil {
-		return nil, fmt.Errorf("خطا در خرید شماره از سرویس: %w", err)
+		return nil, mapSMSProviderError(err)
 	}
 
 	// Calculate customer price in Toman using live 5SIM USD price
@@ -562,9 +563,9 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	priceToman := numberPrice(baseUSD, usdRate, margin)
 	if baseUSD <= 0 || priceToman > quote {
 		if err := l.client.CancelOrder(apiKey, ord5Sim.ID); err != nil {
-			return nil, errors.New("تغییر قیمت و عدم تأیید لغو شماره، با پشتیبانی تماس بگیرید")
+			return nil, xerr.NewErrCodeMsg(xerr.VNProviderFailed, "تغییر قیمت و عدم تأیید لغو شماره، با پشتیبانی تماس بگیرید")
 		}
-		return nil, errors.New("قیمت شماره تغییر کرده است. دوباره انتخاب کنید")
+		return nil, xerr.NewErrCode(xerr.VNPriceChanged)
 	}
 
 	orderID := uuid.New()
@@ -615,7 +616,7 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		var locked model.Customer
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND is_active = ?", *req.AuthCustomerID, true).First(&locked).Error; err != nil {
-			return errors.New("حساب کاربری یافت نشد")
+			return xerr.NewErrCodeMsg(xerr.Unauthorized, "حساب کاربری یافت نشد")
 		}
 		if locked.BalanceToman < priceToman {
 			return xerr.NewErrMsg(fmt.Sprintf("موجودی کیف پول شما (%d تومان) برای خرید این شماره مجازی (%d تومان) کافی نیست", locked.BalanceToman, priceToman))
@@ -647,7 +648,7 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		if codeErr, ok := txErr.(*xerr.CodeError); ok {
 			return nil, codeErr
 		}
-		return nil, fmt.Errorf("خطا در ثبت سفارش و کسر موجودی: %w", txErr)
+		return nil, xerr.NewErrCodeMsg(xerr.DatabaseError, "خطا در ثبت سفارش و کسر موجودی")
 	}
 
 	remSeconds := int(time.Until(order.ExpiresAt).Seconds())
@@ -694,13 +695,13 @@ func (l *VirtualNumberLogic) getOwnedOrder(orderIDStr, customerIDStr string) (*m
 		queryErr = l.svcCtx.DB.WithContext(l.ctx).Where("order_no = ?", orderIDStr).First(&order).Error
 	}
 	if queryErr != nil {
-		return nil, nil, xerr.NewErrMsg("سفارش شماره مجازی یافت نشد")
+		return nil, nil, xerr.NewErrCode(xerr.VNOrderNotFound)
 	}
 
 	owns := (order.CustomerID != nil && *order.CustomerID == customer.ID) ||
 		(order.CustomerPhone != "" && order.CustomerPhone == customer.Phone)
 	if !owns {
-		return nil, nil, xerr.NewErrMsg("سفارش شماره مجازی یافت نشد")
+		return nil, nil, xerr.NewErrCode(xerr.VNOrderNotFound)
 	}
 	return &order, &customer, nil
 }
@@ -856,7 +857,7 @@ func (l *VirtualNumberLogic) CancelOrder(orderIDStr string, customerIDStr string
 		return err
 	}
 	if order.Status != model.VNumStatusPending {
-		return errors.New("فقط سفارش‌های در انتظار دریافت پیامک قابل لغو و استرداد هستند")
+		return xerr.NewErrCodeMsg(xerr.VNOrderInvalidState, "فقط سفارش‌های در انتظار دریافت پیامک قابل لغو و استرداد هستند")
 	}
 
 	pID := order.ProviderOrderID
@@ -864,7 +865,7 @@ func (l *VirtualNumberLogic) CancelOrder(orderIDStr string, customerIDStr string
 		pID = order.FiveSimOrderID
 	}
 	if err := l.client.CancelOrder(apiKey, pID); err != nil {
-		return fmt.Errorf("خطا در لغو شماره در سرویس بالادستی: %w", err)
+		return mapSMSProviderError(err)
 	}
 
 	desc := fmt.Sprintf("استرداد وجه سفارش شماره مجازی #%s (%s)", order.OrderNo, order.ServiceNameFA)
@@ -883,12 +884,12 @@ func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string
 	}
 	switch order.Status {
 	case model.VNumStatusCanceled, model.VNumStatusTimeout:
-		return errors.New("سفارش لغو یا منقضی شده است و قابل نهایی‌سازی نیست")
+		return xerr.NewErrCodeMsg(xerr.VNOrderInvalidState, "سفارش لغو یا منقضی شده است و قابل نهایی‌سازی نیست")
 	case model.VNumStatusFinished:
 		return nil
 	case model.VNumStatusPending, model.VNumStatusReceived:
 	default:
-		return errors.New("وضعیت سفارش اجازه نهایی‌سازی نمی‌دهد")
+		return xerr.NewErrCode(xerr.VNOrderInvalidState)
 	}
 
 	pID := order.ProviderOrderID
@@ -896,7 +897,7 @@ func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string
 		pID = order.FiveSimOrderID
 	}
 	if err := l.client.FinishOrder(apiKey, pID); err != nil {
-		return fmt.Errorf("خطا در نهایی‌سازی سفارش در سرویس بالادستی: %w", err)
+		return mapSMSProviderError(err)
 	}
 
 	res := l.svcCtx.DB.WithContext(l.ctx).Model(&model.VirtualNumberOrder{}).
@@ -906,11 +907,30 @@ func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string
 		return xerr.NewErrCode(xerr.DatabaseError)
 	}
 	if res.RowsAffected == 0 {
-		return errors.New("وضعیت سفارش اجازه نهایی‌سازی نمی‌دهد")
+		return xerr.NewErrCode(xerr.VNOrderInvalidState)
 	}
 	return nil
 }
 
 func numberPrice(cost float64, rate int64, margin float64) int64 {
 	return max(5000, int64(math.Ceil(cost*float64(rate)*(1+margin/100)/500))*500)
+}
+
+// mapSMSProviderError translates upstream 5SIM errors into stable client-facing codes.
+func mapSMSProviderError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, sms.ErrNoAPIKey):
+		return xerr.NewErrCode(xerr.VNProviderNotConfigured)
+	case errors.Is(err, sms.ErrInsufficientBal):
+		return xerr.NewErrCode(xerr.VNProviderBalanceLow)
+	case errors.Is(err, sms.ErrNoNumbersAvail):
+		return xerr.NewErrCode(xerr.VNOperatorUnavailable)
+	case errors.Is(err, sms.ErrOrderNotFound):
+		return xerr.NewErrCode(xerr.VNOrderNotFound)
+	default:
+		return xerr.NewErrCode(xerr.VNProviderFailed)
+	}
 }
