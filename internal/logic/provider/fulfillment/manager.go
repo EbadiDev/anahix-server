@@ -36,7 +36,6 @@ func NewManager() *Manager {
 	m.RegisterAdapter(&AISUBSAdapter{})
 	m.RegisterAdapter(&PixVerifyAdapter{})
 	m.RegisterAdapter(&GeminiProSubAdapter{})
-	m.RegisterAdapter(&ZentivoAdapter{})
 	m.RegisterAdapter(&GeminiAiSubAdapter{})
 	m.RegisterAdapter(&LynsocialAdapter{})
 	m.RegisterAdapter(&NexoraAdapter{})

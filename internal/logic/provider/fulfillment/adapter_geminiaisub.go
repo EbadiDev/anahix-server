@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-// The guide supplies only an HTTP endpoint. Require a TLS override instead.
+// The current reseller endpoint supports TLS.
 type GeminiAiSubAdapter struct{}
 
 func (*GeminiAiSubAdapter) GetProviderKey() string    { return ProviderGeminiAiSub }
 func (*GeminiAiSubAdapter) GetProviderNameFA() string { return "جمینای ای‌آی ساب" }
-func (*GeminiAiSubAdapter) GetDefaultBaseURL() string { return "" }
+func (*GeminiAiSubAdapter) GetDefaultBaseURL() string { return "https://api-geminiai-shop.cv/api/v1" }
 
 type subData struct {
 	Success, OK        *bool
@@ -22,6 +22,9 @@ type subData struct {
 	Data, Quote, Order *subData
 	Currency           string
 	Available          json.Number
+	AvailableBalance   json.Number `json:"available_balance"`
+	Total              *int
+	Offset             int
 	Products           []struct {
 		ID                          json.Number
 		ProductID                   json.Number `json:"product_id"`
@@ -75,6 +78,9 @@ func (a *GeminiAiSubAdapter) GetBalance(c *http.Client, cfg ProviderConfig) (*Pr
 	if err != nil {
 		return nil, err
 	}
+	if d.AvailableBalance != "" {
+		d.Available = d.AvailableBalance
+	}
 	return resellerBalance(a, d.Available)
 }
 
@@ -86,6 +92,24 @@ func (a *GeminiAiSubAdapter) GetCatalog(c *http.Client, cfg ProviderConfig) ([]P
 	if d.Products == nil {
 		return nil, errResellerResponse
 	}
+	if d.Total != nil {
+		total := *d.Total
+		if total < len(d.Products) || total > 10000 || d.Offset != 0 {
+			return nil, errResellerResponse
+		}
+		for len(d.Products) < total {
+			offset := len(d.Products)
+			next, err := a.request(c, cfg, "/products?limit=50&offset="+strconv.Itoa(offset), nil)
+			if err != nil {
+				return nil, err
+			}
+			if next.Offset != offset || len(next.Products) == 0 || offset+len(next.Products) > total {
+				return nil, errResellerResponse
+			}
+			d.Products = append(d.Products, next.Products...)
+		}
+	}
+	seen := map[int64]bool{}
 	products := make([]ProviderProductDTO, 0, len(d.Products))
 	for _, item := range d.Products {
 		if !subCurrency(item.Currency) {
@@ -98,6 +122,10 @@ func (a *GeminiAiSubAdapter) GetCatalog(c *http.Client, cfg ProviderConfig) ([]P
 		if err != nil {
 			return nil, errResellerResponse
 		}
+		if seen[id] {
+			return nil, errResellerResponse
+		}
+		seen[id] = true
 		if item.UnitPrice == "" {
 			item.UnitPrice = item.Price
 		}

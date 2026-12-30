@@ -46,7 +46,7 @@ func resellerRequest(client *http.Client, a FulfillmentAdapter, cfg ProviderConf
 		request.Header.Set("X-Buyer-Key", strings.TrimSpace(cfg.APIKey))
 	} else if a.GetProviderKey() == ProviderNexora {
 		request.Header.Set("Authorization", strings.TrimSpace(cfg.APIKey))
-	} else if a.GetProviderKey() == ProviderZentivo || a.GetProviderKey() == ProviderGeminiAiSub {
+	} else if a.GetProviderKey() == ProviderGeminiAiSub {
 		request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.APIKey))
 	} else {
 		request.Header.Set("X-API-Key", strings.TrimSpace(cfg.APIKey))

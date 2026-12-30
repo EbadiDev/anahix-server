@@ -157,3 +157,30 @@ func TestCreditCatalogPrice(t *testing.T) {
 		t.Fatalf("credit snapshot: %v", err)
 	}
 }
+
+func TestRepairLegacySupplierAddresses(t *testing.T) {
+	l := newSupplierTestLogic(t)
+	db := l.svcCtx.DB
+	def, _ := fulfillment.ProviderDefinition(fulfillment.ProviderJeroAccounts)
+	bad := def.DefaultURL[:14] + def.DefaultURL + def.DefaultURL[14:]
+	for key, base := range map[string]string{"jero": bad, "stackvault": "https://custom.example/api", "zentivo": "https://retired.example/api"} {
+		if err := db.Create(&model.SupplierSource{Key: key, Adapter: key, BaseURL: base}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := fulfillment.EnsureDefaultSources(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, want := range map[string]string{"jero": def.DefaultURL, "stackvault": "https://custom.example/api"} {
+		cfg, err := fulfillment.LoadProviderConfig(db, key)
+		if err != nil || cfg.BaseURL != want {
+			t.Fatalf("unexpected base for %s: %v", key, err)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.SupplierSource{}).Where(map[string]any{"key": "zentivo"}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("retired source visible")
+	}
+}

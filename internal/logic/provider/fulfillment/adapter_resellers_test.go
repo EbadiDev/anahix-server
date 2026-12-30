@@ -25,10 +25,6 @@ func TestResellerAdapters(t *testing.T) {
 			`{"ok":true,"currency":"USD","balance":"10.00"}`,
 			`{"ok":true,"products":[{"productId":9,"name":"test","price":"1.50","currency":"USD","stock":3,"inStock":true}]}`,
 			`{"ok":true,"order":{"orderCode":"R","status":"completed","productId":9,"quantity":1,"total":"1.50","currency":"USD","value":"example"}}`},
-		{&ZentivoAdapter{}, "/balance", "/products", "/order",
-			`{"balance":10}`,
-			`{"success":true,"data":{"products":[{"product_id":9,"name":"test","price":"1.50","stock":3}]}}`,
-			`{"success":true,"data":{"order":{"order_id":42,"status":"completed","total":1.50,"delivery":["example"]}}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.a.GetProviderKey(), func(t *testing.T) {
@@ -37,11 +33,7 @@ func TestResellerAdapters(t *testing.T) {
 			called := 0
 			c := &http.Client{Transport: resellerTestTransport(func(req *http.Request) (*http.Response, error) {
 				called++
-				if a.GetProviderKey() == ProviderZentivo {
-					if req.Header.Get("Authorization") != "Bearer fixture" || req.Header.Get("X-API-Key") != "" {
-						t.Error("missing bearer")
-					}
-				} else if req.Header.Get("X-API-Key") != "fixture" {
+				if req.Header.Get("X-API-Key") != "fixture" {
 					t.Error("missing API header")
 				}
 				var response string
@@ -58,11 +50,7 @@ func TestResellerAdapters(t *testing.T) {
 					if req.Method != "POST" || json.NewDecoder(req.Body).Decode(&body) != nil {
 						t.Fatal("expected POST")
 					}
-					if a.GetProviderKey() == ProviderZentivo {
-						if body["product_id"] != float64(9) || body["qty"] != float64(1) || body["client_order_id"] != "same" {
-							t.Fatal("wrong Zentivo request")
-						}
-					} else if body["productId"] != float64(9) || body["quantity"] != float64(1) || req.Header.Get("X-Idempotency-Key") != "same" {
+					if body["productId"] != float64(9) || body["quantity"] != float64(1) || req.Header.Get("X-Idempotency-Key") != "same" {
 						t.Fatal("wrong Gemini request")
 					}
 					response = tc.order
@@ -116,7 +104,7 @@ func TestResellerRejectsIncompleteAndRedactsErrors(t *testing.T) {
 		c := &http.Client{Transport: resellerTestTransport(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"ok":true,"order":{"status":"pending","value":"private"}}`))}, nil
 		})}
-		for _, a := range []FulfillmentAdapter{&GeminiProSubAdapter{}, &ZentivoAdapter{}} {
+		for _, a := range []FulfillmentAdapter{&GeminiProSubAdapter{}} {
 			_, err := a.CreateOrder(c, ProviderConfig{APIKey: "fixture"}, ProviderOrderRequest{ProductID: "9", Quantity: 1, IdempotencyKey: "same"})
 			if err == nil || strings.Contains(err.Error(), "private") {
 				t.Fatal("incomplete delivery or response disclosure")

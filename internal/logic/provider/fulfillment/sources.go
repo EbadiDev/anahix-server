@@ -24,10 +24,9 @@ func ProviderDefinitions() []ProviderMetadata {
 	return []ProviderMetadata{
 		{Key: ProviderPixVerify, Name: "PixVerify", NameFA: "PixVerify", DefaultURL: "https://pixverify.shop/api/v1", DocsURL: "https://pixverify.shop/apidocs", HelpText: "قیمت با اعتبار فروشگاه است. تبدیل به دلار و خرید خودکار غیرفعال است.", Priority: 70},
 		{Key: ProviderGeminiProSub, Name: "GeminiProSub", NameFA: "GeminiProSub", DefaultURL: "https://api.renqis.online/api/reseller/v1", DocsURL: "https://api.renqis.online/api/reseller/docs", HelpText: "کلید فروشندگی از ربات GeminiProSub دریافت شود.", Priority: 80},
-		{Key: ProviderZentivo, Name: "Zentivo", NameFA: "Zentivo", DefaultURL: "https://www.zentivoai.store/api/public/reseller/v1", DocsURL: "", HelpText: "کلید کامل فروشندگی زنتیوو را وارد کنید.", Priority: 90},
 		{Key: ProviderLynsocial, Name: "Lynsocial Global", NameFA: "Lynsocial Global", DefaultURL: "https://canboso.com/api/v2/telegram-buyer", DocsURL: "https://canboso.com/api/swagger/", HelpText: "کلید خریدار ربات و کیف پول دلاری نیاز است.", Priority: 100},
 		{Key: ProviderNexora, Name: "Nexora Digital", NameFA: "Nexora Digital", DefaultURL: "https://nexorashop.duckdns.org", DocsURL: "", HelpText: "پس از تأیید فروشندگی مقدار کامل Authorization را در فیلد کلید وارد کنید. خرید خودکار غیرفعال است.", Priority: 110},
-		{Key: ProviderGeminiAiSub, Name: "GeminiAiSub", NameFA: "GeminiAiSub", DefaultURL: "", DocsURL: "", HelpText: "آدرس HTTPS تاییدشده با پسوند /api/v1 و کلید فروشندگی لازم است.", Priority: 120},
+		{Key: ProviderGeminiAiSub, Name: "GeminiAiSub", NameFA: "GeminiAiSub", DefaultURL: "https://api-geminiai-shop.cv/api/v1", DocsURL: "https://api-geminiai-shop.cv/docs", HelpText: "آدرس HTTPS تاییدشده با پسوند /api/v1 و کلید فروشندگی لازم است.", Priority: 120},
 		{Key: ProviderAISUBS, Name: "AISUBS Reseller", NameFA: "آی‌سابس (AISUBS)", DefaultURL: aisuBSDefaultBaseURL, DocsURL: "https://aisubs.id", KeyPrefix: "aisk_...", HelpText: "از aisubs.id/akun کلید API بسازید و موجودی USD/IDR را شارژ کنید.", Priority: 10},
 		{Key: ProviderInsightX, Name: "InsightX Store", NameFA: "اینسایت استور (InsightX)", DefaultURL: "https://api.insightxpro.store", DocsURL: "https://api.insightxpro.store/docs", KeyPrefix: "ix_live_...", HelpText: "در ربات @insightXpro_bot دستور /api را ارسال و کلید را دریافت کنید.", Priority: 20},
 		{Key: ProviderStackVault, Name: "StackVault Digital", NameFA: "استک‌ولت (StackVault)", DefaultURL: "https://decohomz.com/reseller-api/v1", DocsURL: "https://stackvault.shop/docs", KeyPrefix: "svr_...", HelpText: "در ربات @stackvault_bot وارد بخش Reseller API شوید.", Priority: 30},
@@ -56,6 +55,10 @@ func EnsureDefaultSources(db *gorm.DB) error {
 		return nil
 	}
 
+	// Retire the integration without deleting historical orders or their references.
+	if err := db.Where(map[string]any{"key": "zentivo"}).Delete(&model.SupplierSource{}).Error; err != nil {
+		return err
+	}
 	var settings []model.SystemSetting
 	_ = db.Where("category IN ?", []string{"bot_providers", "instant_delivery", "insightx"}).Find(&settings).Error
 	settingMap := make(map[string]string)
@@ -67,6 +70,15 @@ func EnsureDefaultSources(db *gorm.DB) error {
 		var existing model.SupplierSource
 		err := db.Where("`key` = ?", def.Key).First(&existing).Error
 		if err == nil {
+			// A second paste into the middle of the original URL left two schemes.
+			// Only restore an exact known default duplicated in this way.
+			raw := existing.BaseURL
+			base := def.DefaultURL
+			if base != "" && ((strings.Count(raw, "https://") == 2 && strings.Replace(raw, base, "", 1) == base) || (def.Key == ProviderGeminiAiSub && raw == "" && existing.APIKey == "")) {
+				if err := db.Model(&model.SupplierSource{}).Where("id = ? AND base_url = ?", existing.ID, raw).Update("base_url", base).Error; err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {

@@ -10,8 +10,8 @@ import (
 
 func TestGeminiAiSubHTTPS(t *testing.T) {
 	a := &GeminiAiSubAdapter{}
-	if a.GetDefaultBaseURL() != "" {
-		t.Fatal("endpoint must be configured")
+	if a.GetDefaultBaseURL() != "https://api-geminiai-shop.cv/api/v1" {
+		t.Fatal("unexpected reseller endpoint")
 	}
 	c := &http.Client{Transport: resellerTestTransport(func(*http.Request) (*http.Response, error) {
 		t.Fatal("request sent to invalid URL")
@@ -77,5 +77,30 @@ func TestGeminiAiSubQuote(t *testing.T) {
 	result, err := a.CreateOrder(c, cfg, req)
 	if err != nil || !result.Success || result.TotalCostUSD != 7.15 || result.DeliveredPayload != "example" || calls != 5 {
 		t.Fatalf("order: %v", err)
+	}
+}
+
+func TestGeminiAiSubPages(t *testing.T) {
+	a := &GeminiAiSubAdapter{}
+	cfg := ProviderConfig{APIKey: "test", BaseURL: a.GetDefaultBaseURL()}
+	c := &http.Client{Transport: resellerTestTransport(func(r *http.Request) (*http.Response, error) {
+		var data string
+		switch r.URL.RequestURI() {
+		case "/api/v1/balance":
+			data = `{"available_balance":"3.25","currency":"USD"}`
+		case "/api/v1/products?limit=50":
+			data = `{"total":2,"offset":0,"products":[{"product_id":"1","name":"one","unit_price":"1.25","stock":1}]}`
+		case "/api/v1/products?limit=50&offset=1":
+			data = `{"total":2,"offset":1,"products":[{"product_id":"2","name":"two","unit_price":"3","stock":0}]}`
+		default:
+			t.Fatal("unexpected request")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})}
+	if b, err := a.GetBalance(c, cfg); err != nil || b.BalanceUSD != 3.25 {
+		t.Fatal(err)
+	}
+	if items, err := a.GetCatalog(c, cfg); err != nil || len(items) != 2 || items[1].ID != "2" {
+		t.Fatal(err)
 	}
 }

@@ -5,7 +5,6 @@ import "time"
 const (
 	ProviderPixVerify     = "pixverify"
 	ProviderGeminiProSub  = "geminiprosub"
-	ProviderZentivo       = "zentivo"
 	ProviderLynsocial     = "lynsocial"
 	ProviderNexora        = "nexora"
 	ProviderGeminiAiSub   = "geminiaisub"

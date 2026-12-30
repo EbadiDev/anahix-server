@@ -81,13 +81,14 @@ func TestLiveSupplierCatalog(t *testing.T) {
 	}
 	m := NewManager()
 	m.httpClient.Timeout = 30 * time.Second
-	for _, key := range []string{ProviderPixVerify, ProviderGeminiProSub, ProviderLynsocial, ProviderAISUBS, ProviderZentivo, ProviderStackVault} {
+	for _, key := range []string{ProviderPixVerify, ProviderGeminiProSub, ProviderLynsocial, ProviderAISUBS, ProviderGeminiAiSub, ProviderStackVault} {
 		secret := os.Getenv("ANAHIX_TEST_" + strings.ToUpper(key))
 		if secret == "" {
 			continue
 		}
 		t.Run(key, func(t *testing.T) {
-			items, err := m.GetCatalog(key, ProviderConfig{APIKey: secret}, true)
+			def, _ := ProviderDefinition(key)
+			items, err := m.GetCatalog(key, ProviderConfig{APIKey: secret, BaseURL: def.DefaultURL}, true)
 			if err != nil {
 				t.Fatal("catalog unavailable or invalid")
 			}

@@ -50,8 +50,7 @@ func (a *JeroAccountsAdapter) GetBalance(client *http.Client, cfg ProviderConfig
 		return nil, errors.New("کلید API جرو اکانتس نامعتبر است (401)")
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای HTTP جرو اکانتس: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -93,8 +92,7 @@ func (a *JeroAccountsAdapter) GetCatalog(client *http.Client, cfg ProviderConfig
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای کاتالوگ جرو اکانتس: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var products []struct {
