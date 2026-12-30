@@ -680,7 +680,7 @@ func (l *DeliveryEngineLogic) upsertSupplierProducts(sourceKey string, items []f
 			SourceKey: sourceKey, ExternalID: it.ID, Name: it.Name, Description: it.Description,
 			DeliveryKind: it.DeliveryKind, Warranty: it.Warranty, Stock: it.Stock, ShopStock: it.ShopStock,
 			CanBuyIDR: it.CanBuyIDR, CanBuyUSD: it.CanBuyUSD, CostCurrency: it.Currency,
-			CostUSD: it.PriceUSD, PriceToman: it.PriceToman, ShopPriceUSD: it.ShopPriceUSD,
+			CostAmount: it.PriceCredits, CostUSD: it.PriceUSD, PriceToman: it.PriceToman, ShopPriceUSD: it.ShopPriceUSD,
 			TiersJSON: string(tiers), IsActive: true,
 		}
 		// PostgreSQL cannot update one conflict target twice in the same insert.
@@ -697,6 +697,11 @@ func (l *DeliveryEngineLogic) upsertSupplierProducts(sourceKey string, items []f
 		if err := tx.Model(&model.SupplierSource{}).Where(map[string]any{"key": sourceKey}).Updates(map[string]any{"status": "connected", "last_error": "", "last_sync_at": now}).Error; err != nil {
 			return err
 		}
+		// Reset only this source inside the transaction. MySQL timestamp precision
+		// is not a reliable way to identify the rows in this snapshot.
+		if err := tx.Model(&model.SupplierProduct{}).Where("source_key = ? AND is_active = ?", sourceKey, true).Update("is_active", false).Error; err != nil {
+			return err
+		}
 		for i := range rows {
 			rows[i].LastSeenAt = now
 		}
@@ -706,15 +711,15 @@ func (l *DeliveryEngineLogic) upsertSupplierProducts(sourceKey string, items []f
 				UpdateAll: true,
 			}
 			// Keep each statement below SQLite's legacy 999-parameter limit.
-			if err := tx.Omit("CostAmount", "ShopPriceIDR", "RawJSON").Clauses(conflict).CreateInBatches(&rows, 40).Error; err != nil {
+			omit := []string{"ShopPriceIDR", "RawJSON"}
+			if sourceKey != fulfillment.ProviderPixVerify {
+				omit = append(omit, "CostAmount")
+			}
+			if err := tx.Omit(omit...).Clauses(conflict).CreateInBatches(&rows, 40).Error; err != nil {
 				return err
 			}
 		}
-		stale := tx.Model(&model.SupplierProduct{}).Where("source_key = ? AND is_active = ?", sourceKey, true)
-		if len(rows) > 0 {
-			stale = stale.Where("last_seen_at IS NULL OR last_seen_at <> ?", now)
-		}
-		return stale.Update("is_active", false).Error
+		return nil
 	})
 }
 

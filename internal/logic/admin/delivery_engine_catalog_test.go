@@ -145,3 +145,15 @@ func TestProviderSettingsUseCachedBalance(t *testing.T) {
 	}
 	t.Fatal("provider missing")
 }
+
+func TestCreditCatalogPrice(t *testing.T) {
+	l := newSupplierTestLogic(t)
+	items := []fulfillment.ProviderProductDTO{{ID: "10", Currency: "CREDITS", PriceCredits: 12.5}}
+	if err := l.upsertSupplierProducts(fulfillment.ProviderPixVerify, items); err != nil {
+		t.Fatal(err)
+	}
+	var row model.SupplierProduct
+	if err := l.svcCtx.DB.Where("source_key = ?", fulfillment.ProviderPixVerify).First(&row).Error; err != nil || row.CostAmount != 12.5 || row.CostUSD != 0 || !row.IsActive {
+		t.Fatalf("credit snapshot: %v", err)
+	}
+}
