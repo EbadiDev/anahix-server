@@ -39,7 +39,7 @@ type (
 	// Public Order DTOs
 	CreateOrderRequest {
 		ProductID               string `json:"product_id"`
-		CustomerPhone           string `json:"customer_phone"`
+		CustomerPhone           string `json:"customer_phone,optional"`
 		CustomerEmail           string `json:"customer_email,optional"`
 		PaymentMethod           string `json:"payment_method"`
 		CustomerAccountEmail    string `json:"customer_account_email,optional"`

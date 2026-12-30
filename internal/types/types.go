@@ -197,7 +197,7 @@ type CreateOrderRequest struct {
 	ProductID     string          `json:"product_id"`
 	PlanID        string          `json:"plan_id,omitempty"`
 	Items         []CartItemInput `json:"items"`
-	CustomerPhone string          `json:"customer_phone" binding:"required"`
+	CustomerPhone string          `json:"customer_phone"`
 	CustomerEmail string          `json:"customer_email"`
 	PaymentMethod string          `json:"payment_method" binding:"required"`
 	CouponCode    string          `json:"coupon_code"`
