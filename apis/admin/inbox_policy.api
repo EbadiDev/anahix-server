@@ -1,0 +1,25 @@
+syntax = "v1"
+
+type InboxPolicy {
+    Enabled bool `json:"enabled"`
+    Automatic bool `json:"automatic"`
+    System bool `json:"system"`
+    Security bool `json:"security"`
+    Loyalty bool `json:"loyalty"`
+    Order bool `json:"order"`
+}
+
+@server (
+    prefix: /api/v1/admin/customer-notifications
+    group: admin/notifications
+    middleware: AdminAuthMiddleware
+)
+service anahix {
+    @doc "Read account inbox policy. All switches default on before first save."
+    @handler GetInboxPolicy
+    get /policy returns (InboxPolicy)
+
+    @doc "Replace all switches. Enabled gates all manual and automatic inbox messages. Automatic gates first-visit messages. Existing inbox items, public announcements and SMS are unaffected."
+    @handler SetInboxPolicy
+    put /policy (InboxPolicy) returns (InboxPolicy)
+}

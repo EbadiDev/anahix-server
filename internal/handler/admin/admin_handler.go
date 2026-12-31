@@ -1165,6 +1165,9 @@ func (h *AdminHandler) SetInboxPolicy(c *gin.Context) {
 		return
 	}
 	err := notification.NewInboxLogic(c.Request.Context(), h.svcCtx).Save(req)
+	if err == nil {
+		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "UPDATE_INBOX_POLICY", "notifications", "", "تنظیمات پیام‌های کاربران", req, c.ClientIP(), c.Request.UserAgent())
+	}
 	result.HttpResult(c, req, err)
 }
 
