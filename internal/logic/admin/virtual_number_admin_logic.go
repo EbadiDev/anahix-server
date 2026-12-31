@@ -210,11 +210,11 @@ func (l *VirtualNumberAdminLogic) UpdateSettings(req *types.UpdateVirtualNumberS
 	return l.GetSettings()
 }
 
-func (l *VirtualNumberAdminLogic) ListVirtualOrders() ([]model.VirtualNumberOrder, error) {
+func (l *VirtualNumberAdminLogic) ListVirtualOrders(page int) ([]model.VirtualNumberOrder, error) {
 	var orders []model.VirtualNumberOrder
 	err := l.svcCtx.DB.WithContext(l.ctx).
 		Order("created_at desc").
-		Limit(100).
+		Offset((page - 1) * 100).Limit(100).
 		Find(&orders).Error
 	return orders, err
 }

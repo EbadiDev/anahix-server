@@ -251,7 +251,11 @@ func (h *AdminHandler) UpdateFiveSimSettings(c *gin.Context) {
 
 func (h *AdminHandler) ListVirtualOrders(c *gin.Context) {
 	l := admin.NewVirtualNumberAdminLogic(c.Request.Context(), h.svcCtx)
-	orders, err := l.ListVirtualOrders()
+	page, _ := strconv.Atoi(c.Query("page"))
+	if page < 1 || page > 100000 {
+		page = 1
+	}
+	orders, err := l.ListVirtualOrders(page)
 	result.HttpResult(c, orders, err)
 }
 

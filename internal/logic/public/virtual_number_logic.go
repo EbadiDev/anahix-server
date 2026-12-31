@@ -690,14 +690,14 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		Service:         service,
 		ServiceNameFA:   sNameFA,
 		Operator:        ord5Sim.Operator,
-		BaseCost:        baseUSD,
-		PriceToman:      priceToman,
-		Status:          model.VNumStatusPending,
-		CustomerPhone:   customer.Phone,
-		CustomerID:      &customer.ID,
-		ExpiresAt:       expiresAt,
-		CreatedAt:       time.Now(),
-		UpdatedAt:       time.Now(),
+		BaseCost:        baseUSD, CostToman: int64(math.Round(baseUSD * float64(usdRate))), MarginPercent: margin,
+		PriceToman:    priceToman,
+		Status:        model.VNumStatusPending,
+		CustomerPhone: customer.Phone,
+		CustomerID:    &customer.ID,
+		ExpiresAt:     expiresAt,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
 	}
 
 	// 2. Atomically check and debit the authenticated customer's wallet.
@@ -718,6 +718,9 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		customerID := locked.ID
 		order.CustomerID = &customerID
 		if err := tx.Create(&order).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&model.AdminActionLog{AdminUsername: "system", Action: "virtual_number.purchase", Resource: "virtual_numbers", ResourceID: order.OrderNo, Description: fmt.Sprintf("خرید شماره مجازی %s · %s · %s · %d تومان · %s", service, country, operator, priceToman, order.OrderNo)}).Error; err != nil {
 			return err
 		}
 		return audit.RecordTransaction(l.ctx, tx, &model.Transaction{
