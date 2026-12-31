@@ -8,6 +8,7 @@ import (
 
 	"github.com/EbadiDev/anahix-server/internal/logic/admin"
 	"github.com/EbadiDev/anahix-server/internal/logic/audit"
+	"github.com/EbadiDev/anahix-server/internal/logic/notification"
 	"github.com/EbadiDev/anahix-server/internal/logic/public"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
@@ -1150,6 +1151,21 @@ func (h *AdminHandler) DeleteAnnouncement(c *gin.Context) {
 	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
 	err := l.DeleteAnnouncement(idStr)
 	result.HttpResult(c, gin.H{"deleted": true}, err)
+}
+
+func (h *AdminHandler) GetInboxPolicy(c *gin.Context) {
+	p, err := notification.NewInboxLogic(c.Request.Context(), h.svcCtx).Policy()
+	result.HttpResult(c, p, err)
+}
+
+func (h *AdminHandler) SetInboxPolicy(c *gin.Context) {
+	var req types.InboxPolicy
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	err := notification.NewInboxLogic(c.Request.Context(), h.svcCtx).Save(req)
+	result.HttpResult(c, req, err)
 }
 
 func (h *AdminHandler) ListCustomerNotifications(c *gin.Context) {

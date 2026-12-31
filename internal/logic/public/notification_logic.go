@@ -3,13 +3,14 @@ package public
 import (
 	"context"
 	"errors"
-	"time"
 
+	"github.com/EbadiDev/anahix-server/internal/logic/notification"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
+	"gorm.io/gorm/clause"
 )
 
 type NotificationLogic struct {
@@ -29,46 +30,56 @@ func (l *NotificationLogic) ListNotifications(customerIDStr string) (*types.Noti
 	}
 
 	var count int64
-	l.svcCtx.DB.WithContext(l.ctx).Model(&model.CustomerNotification{}).
-		Where("customer_id = ?", custUUID).Count(&count)
+	if err := l.svcCtx.DB.WithContext(l.ctx).Unscoped().Model(&model.CustomerNotification{}).
+		Where("customer_id = ?", custUUID).Count(&count).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
 
 	// Auto-seed welcome notifications for customer if first time viewing
 	if count == 0 {
+		policy, err := notification.NewInboxLogic(l.ctx, l.svcCtx).Policy()
+		if err != nil {
+			return nil, err
+		}
 		starterNotifs := []model.CustomerNotification{
 			{
-				ID:         uuid.New(),
 				CustomerID: custUUID,
 				Title:      "خوش‌آمدید به خانواده آناهیکس!",
-				Message:    "حساب کاربری شما با موفقیت فعال گردید. از این پس می‌توانید کلیه اشتراک‌های قانونی هوش مصنوعی و شماره‌های مجازی را با تحویل آنی تهیه فرمایید.",
+				Message:    "از طریق حساب کاربری می‌توانید سفارش‌ها و پیام‌های خود را پیگیری کنید.",
 				Type:       "system",
 				Link:       "/profile?tab=overview",
 				IsRead:     false,
-				CreatedAt:  time.Now().Add(-10 * time.Minute),
 			},
 			{
-				ID:         uuid.New(),
 				CustomerID: custUUID,
-				Title:      "ارتقای سطح به باشگاه مشتریان VIP",
-				Message:    "سطح کاربری شما در باشگاه مشتریان آناهیکس ثبت شد. با هر خرید، از تخفیف‌های خودکار سیستمی بهره‌مند خواهید شد.",
+				Title:      "باشگاه مشتریان",
+				Message:    "سطح عضویت و مزایای خود را در بخش باشگاه مشتریان ببینید.",
 				Type:       "loyalty",
 				Link:       "/profile?tab=loyalty",
 				IsRead:     false,
-				CreatedAt:  time.Now().Add(-5 * time.Minute),
 			},
 			{
-				ID:         uuid.New(),
 				CustomerID: custUUID,
 				Title:      "نکته امنیتی حساب کاربری",
 				Message:    "برای حفظ امنیت حساب، رمز عبور و کدهای تایید خود را در اختیار دیگران قرار ندهید.",
 				Type:       "security",
 				Link:       "/profile?tab=security",
 				IsRead:     false,
-				CreatedAt:  time.Now().Add(-2 * time.Minute),
 			},
 		}
 
+		eligible := starterNotifs[:0]
 		for _, n := range starterNotifs {
-			l.svcCtx.DB.WithContext(l.ctx).Create(&n)
+			if policy.Automatic && notification.Allows(policy, n.Type) {
+				// Concurrent header and profile requests must not duplicate welcome messages.
+				n.ID = uuid.NewSHA1(custUUID, []byte("starter:"+n.Type))
+				eligible = append(eligible, n)
+			}
+		}
+		if len(eligible) > 0 {
+			if err := l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&eligible).Error; err != nil {
+				return nil, xerr.NewErrCode(xerr.DatabaseError)
+			}
 		}
 	}
 

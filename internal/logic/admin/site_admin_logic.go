@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EbadiDev/anahix-server/internal/logic/notification"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/pkg/secretstore"
@@ -119,6 +120,16 @@ func (l *SiteAdminLogic) ListCustomerNotifications() ([]AdminNotificationItem, e
 func (l *SiteAdminLogic) SendCustomerNotification(target, customerID, title, message, notifType, link string) (*model.CustomerNotification, int, error) {
 	if notifType == "" {
 		notifType = "system"
+	}
+	policy, err := notification.NewInboxLogic(l.ctx, l.svcCtx).Policy()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !notification.Allows(policy, notifType) {
+		return nil, 0, xerr.NewErrCodeMsg(xerr.InvalidParams, "ارسال این نوع پیام غیرفعال است")
+	}
+	if target == "specific" && strings.TrimSpace(customerID) == "" {
+		return nil, 0, xerr.NewErrCodeMsg(xerr.InvalidParams, "شناسه مشتری الزامی است")
 	}
 	title = strings.TrimSpace(title)
 	message = strings.TrimSpace(message)

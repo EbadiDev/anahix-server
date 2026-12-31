@@ -322,6 +322,8 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				protected.DELETE("/announcements/:id", admHandler.DeleteAnnouncement)
 
 				// Customer In-App Account Notifications Management
+				protected.GET("/customer-notifications/policy", admHandler.GetInboxPolicy)
+				protected.PUT("/customer-notifications/policy", admHandler.SetInboxPolicy)
 				protected.GET("/customer-notifications", admHandler.ListCustomerNotifications)
 				protected.POST("/customer-notifications", admHandler.SendCustomerNotification)
 				protected.DELETE("/customer-notifications/:id", admHandler.DeleteCustomerNotification)

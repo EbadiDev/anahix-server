@@ -2,6 +2,15 @@ package types
 
 import "time"
 
+type InboxPolicy struct {
+	Enabled   bool `json:"enabled"`
+	Automatic bool `json:"automatic"`
+	System    bool `json:"system"`
+	Security  bool `json:"security"`
+	Loyalty   bool `json:"loyalty"`
+	Order     bool `json:"order"`
+}
+
 type CustomerNotificationDTO struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
