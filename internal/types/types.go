@@ -552,6 +552,7 @@ type BotProviderSettingDTO struct {
 	DocsURL       string     `json:"docs_url,omitempty"`
 	HelpText      string     `json:"help_text,omitempty"`
 	KeyPrefix     string     `json:"key_prefix,omitempty"`
+	CatalogCount  *int64     `json:"catalog_count,omitempty"`
 	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
 }
 

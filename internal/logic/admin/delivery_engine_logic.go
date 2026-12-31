@@ -328,6 +328,20 @@ func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSett
 	if err := l.svcCtx.DB.WithContext(l.ctx).Order("priority asc").Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&sources).Error; err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
+	// Use the last completed snapshot while the explorer refreshes live catalogs.
+	var totals []struct {
+		SourceKey string
+		Total     int64
+	}
+	if err := l.svcCtx.DB.WithContext(l.ctx).Model(&model.SupplierProduct{}).
+		Select("source_key, COUNT(*) AS total").Where("is_active = ?", true).
+		Group("source_key").Scan(&totals).Error; err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	counts := make(map[string]int64, len(totals))
+	for _, row := range totals {
+		counts[row.SourceKey] = row.Total
+	}
 	result := make([]types.BotProviderSettingDTO, 0, len(sources))
 	for i := range sources {
 		src := &sources[i]
@@ -369,7 +383,12 @@ func (l *DeliveryEngineLogic) ListBotProviderSettings() ([]types.BotProviderSett
 		balanceIDR := src.BalanceIDR
 
 		balanceToman := int64(balanceUSD * float64(effectiveRate))
+		var catalogCount *int64
+		if n, ok := counts[src.Key]; hasKey && (ok || src.LastSyncAt != nil) {
+			catalogCount = &n
+		}
 		result = append(result, types.BotProviderSettingDTO{
+			CatalogCount:  catalogCount,
 			ID:            src.ID.String(),
 			Key:           src.Key,
 			NameFA:        nameFA,

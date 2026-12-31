@@ -184,3 +184,40 @@ func TestRepairLegacySupplierAddresses(t *testing.T) {
 		t.Fatal("retired source visible")
 	}
 }
+
+func TestProviderSettingsSnapshotCounts(t *testing.T) {
+	l := newSupplierTestLogic(t)
+	key := fulfillment.ProviderInsightX
+	if err := l.UpdateBotProviderSettings(&types.UpdateBotProviderSettingsRequest{Key: key, APIKey: "test-api-key-only"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() *int64 {
+		t.Helper()
+		settings, err := l.ListBotProviderSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range settings {
+			if item.Key == key {
+				return item.CatalogCount
+			}
+		}
+		t.Fatal("missing provider")
+		return nil
+	}
+	if read() != nil {
+		t.Fatal("a never synced catalog must not appear empty")
+	}
+	items := []fulfillment.ProviderProductDTO{{ID: "1"}, {ID: "2"}}
+	if err := l.upsertSupplierProducts("other", items); err != nil {
+		t.Fatal(err)
+	}
+	for n := len(items); n >= 0; n-- {
+		if err := l.upsertSupplierProducts(key, items[:n]); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(); got == nil || *got != int64(n) {
+			t.Fatalf("expected %d active items", n)
+		}
+	}
+}
