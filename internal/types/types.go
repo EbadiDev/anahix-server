@@ -392,6 +392,8 @@ type VirtualNumberServiceItem struct {
 }
 
 type VirtualNumberOperatorItem struct {
+	Rate24     float64 `json:"rate24"`
+	Rate72     float64 `json:"rate72"`
 	Operator   string  `json:"operator"`
 	CostUSD    float64 `json:"cost_usd"`
 	PriceToman int64   `json:"price_toman"`

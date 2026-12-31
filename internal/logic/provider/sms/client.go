@@ -61,9 +61,11 @@ type ProductRawInfo struct {
 }
 
 type OperatorRawInfo struct {
-	Cost  float64 `json:"cost"`
-	Count int     `json:"count"`
-	Rate  float64 `json:"rate"`
+	Rate24 float64 `json:"rate24"`
+	Rate72 float64 `json:"rate72"`
+	Cost   float64 `json:"cost"`
+	Count  int     `json:"count"`
+	Rate   float64 `json:"rate"`
 }
 
 type Client struct {

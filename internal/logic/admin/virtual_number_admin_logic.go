@@ -230,7 +230,8 @@ func (l *VirtualNumberAdminLogic) GetServices() (*types.AdminVirtualServices, er
 		// The admin can still hide services during a provider outage.
 		services = []types.VirtualNumberServiceItem{}
 	}
-	return &types.AdminVirtualServices{VirtualServiceSelection: selection, Services: services}, nil
+	rate, margin := vn.PricingDefaults()
+	return &types.AdminVirtualServices{USD: rate, DefaultMargin: margin, VirtualServiceSelection: selection, Services: services}, nil
 }
 
 func (l *VirtualNumberAdminLogic) UpdateServices(req types.VirtualServiceSelectionRequest) (*types.VirtualServiceSelection, error) {
@@ -252,7 +253,7 @@ func (l *VirtualNumberAdminLogic) UpdateServices(req types.VirtualServiceSelecti
 		settings = append(settings, model.SystemSetting{Category: category, Key: key, Desc: desc, Type: "json", Value: string(raw)})
 		return nil
 	}
-	if err := appendSetting("virtual_numbers", public.VirtualServiceSelectionKey, "سرویس‌های قابل نمایش و خرید شماره مجازی", types.VirtualServiceSelectionRequest{ShowAll: &selection.ShowAll, Selected: selection.Selected}); err != nil {
+	if err := appendSetting("virtual_numbers", public.VirtualServiceSelectionKey, "سرویس‌های قابل نمایش و خرید شماره مجازی", types.VirtualServiceSelectionRequest{Margins: selection.Margins, ShowAll: &selection.ShowAll, Selected: selection.Selected}); err != nil {
 		return nil, err
 	}
 	for service, countries := range selection.Rules {

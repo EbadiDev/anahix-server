@@ -66,6 +66,11 @@ func NormalizeVirtualSelection(req types.VirtualServiceSelectionRequest) (types.
 	if req.ShowAll == nil || req.Selected == nil {
 		return types.VirtualServiceSelection{}, xerr.NewErrCode(xerr.VNInvalidSelection)
 	}
+	for key, value := range req.Margins {
+		if !isSafeUpstreamSlug(key) || value < 0 || value > 1000 {
+			return types.VirtualServiceSelection{}, xerr.NewErrCode(xerr.VNInvalidSelection)
+		}
+	}
 	slugs := make([]string, 0, len(req.Selected))
 	seen := make(map[string]bool)
 	for _, raw := range req.Selected {
@@ -82,7 +87,7 @@ func NormalizeVirtualSelection(req types.VirtualServiceSelectionRequest) (types.
 	if err != nil {
 		return types.VirtualServiceSelection{}, err
 	}
-	return types.VirtualServiceSelection{ShowAll: *req.ShowAll, Selected: slugs, Rules: rules}, nil
+	return types.VirtualServiceSelection{Margins: req.Margins, ShowAll: *req.ShowAll, Selected: slugs, Rules: rules}, nil
 }
 
 func (l *VirtualNumberLogic) ServiceSelection() (types.VirtualServiceSelection, error) {

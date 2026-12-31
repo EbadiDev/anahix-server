@@ -345,7 +345,11 @@ func (l *VirtualNumberLogic) listServices(selection types.VirtualServiceSelectio
 		}
 		var priceToman int64
 		if priceUSD > 0 {
-			priceToman = numberPrice(priceUSD, usdRate, margin)
+			m := margin
+			if override, ok := selection.Margins[slug]; ok {
+				m = override
+			}
+			priceToman = numberPrice(priceUSD, usdRate, m)
 		}
 
 		result = append(result, types.VirtualNumberServiceItem{
@@ -409,6 +413,10 @@ func (l *VirtualNumberLogic) AdminCountries(service string) ([]types.VirtualNumb
 func (l *VirtualNumberLogic) listCountries(service string, countries types.VirtualCountryRules) ([]types.VirtualNumberCountryItem, error) {
 	_, _, margin, usdRate, _, _ := l.getSettings()
 
+	margin, err := l.serviceMargin(service, margin)
+	if err != nil {
+		return nil, err
+	}
 	countriesMap, err := l.client.GetPrices(service)
 	if err != nil {
 		return nil, xerr.NewErrCode(xerr.VNProviderUnavailable)
@@ -454,7 +462,7 @@ func (l *VirtualNumberLogic) listCountries(service string, countries types.Virtu
 				CostUSD:    costUSD,
 				PriceToman: priceToman,
 				Count:      opInfo.Count,
-				Rate:       opInfo.Rate,
+				Rate:       opInfo.Rate, Rate24: opInfo.Rate24, Rate72: opInfo.Rate72,
 			})
 		}
 
@@ -623,6 +631,10 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 	offer, ok := prices[country][operator]
 	if !ok || offer.Count <= 0 || offer.Cost <= 0 {
 		return nil, xerr.NewErrCode(xerr.VNOperatorUnavailable)
+	}
+	margin, err = l.serviceMargin(service, margin)
+	if err != nil {
+		return nil, err
 	}
 	quote := numberPrice(offer.Cost, usdRate, margin)
 	if customer.BalanceToman < quote {
@@ -989,6 +1001,20 @@ func (l *VirtualNumberLogic) FinishOrder(orderIDStr string, customerIDStr string
 	return nil
 }
 
+func (l *VirtualNumberLogic) PricingDefaults() (int64, float64) {
+	_, _, m, r, _, _ := l.getSettings()
+	return r, m
+}
+func (l *VirtualNumberLogic) serviceMargin(slug string, fallback float64) (float64, error) {
+	selection, err := l.serviceSelection(slug)
+	if err != nil {
+		return 0, err
+	}
+	if m, ok := selection.Margins[slug]; ok {
+		return m, nil
+	}
+	return fallback, nil
+}
 func numberPrice(cost float64, rate int64, margin float64) int64 {
 	return max(5000, int64(math.Ceil(cost*float64(rate)*(1+margin/100)/500))*500)
 }
