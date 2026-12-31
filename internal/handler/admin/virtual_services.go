@@ -27,3 +27,14 @@ func (h *AdminHandler) UpdateVirtualServices(c *gin.Context) {
 	}
 	result.HttpResult(c, resp, err)
 }
+
+func (h *AdminHandler) GetVirtualCountries(c *gin.Context) {
+	var req types.VirtualCountryQuery
+	if err := c.ShouldBindQuery(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	l := admin.NewVirtualNumberAdminLogic(c.Request.Context(), h.svcCtx)
+	resp, err := l.GetCountries(req.Service)
+	result.HttpResult(c, resp, err)
+}

@@ -12,6 +12,8 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/exchangerate"
+	"github.com/EbadiDev/anahix-server/pkg/xerr"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -236,17 +238,54 @@ func (l *VirtualNumberAdminLogic) UpdateServices(req types.VirtualServiceSelecti
 	if err != nil {
 		return nil, err
 	}
-	value, err := json.Marshal(selection)
-	if err != nil {
+	// Keep the existing service setting readable by older versions. Store
+	// each country map separately so a large selection fits MySQL TEXT fields.
+	settings := []model.SystemSetting{}
+	appendSetting := func(category, key, desc string, data any) error {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		if len(raw) > 65535 {
+			return xerr.NewErrCodeMsg(xerr.VNInvalidSelection, "حجم تنظیمات یک سرویس بیش از حد مجاز است")
+		}
+		settings = append(settings, model.SystemSetting{Category: category, Key: key, Desc: desc, Type: "json", Value: string(raw)})
+		return nil
+	}
+	if err := appendSetting("virtual_numbers", public.VirtualServiceSelectionKey, "سرویس‌های قابل نمایش و خرید شماره مجازی", types.VirtualServiceSelectionRequest{ShowAll: &selection.ShowAll, Selected: selection.Selected}); err != nil {
 		return nil, err
 	}
-	item := model.SystemSetting{
-		Category: "virtual_numbers", Key: public.VirtualServiceSelectionKey, Value: string(value), Type: "json",
-		Desc: "سرویس‌های قابل نمایش و خرید شماره مجازی",
+	for service, countries := range selection.Rules {
+		if err := appendSetting(public.VirtualRuleCategory, public.VirtualRulePrefix+service, "کشورها و اپراتورهای مجاز", countries); err != nil {
+			return nil, err
+		}
 	}
-	err = l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at", "deleted_at"}),
-	}).Create(&item).Error
+	db := l.svcCtx.DB.WithContext(l.ctx)
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// Serialize saves through the main setting, including legacy clients.
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at", "deleted_at"})}).Create(&settings[0]).Error; err != nil {
+			return err
+		}
+		if req.Rules == nil {
+			return nil
+		}
+		if err := tx.Unscoped().Where("category = ?", public.VirtualRuleCategory).Delete(&model.SystemSetting{}).Error; err != nil {
+			return err
+		}
+		if len(settings) > 1 {
+			return tx.CreateInBatches(settings[1:], 50).Error
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, xerr.NewErrCode(xerr.DatabaseError)
+	}
+	if req.Rules == nil {
+		selection, err = public.NewVirtualNumberLogic(l.ctx, l.svcCtx).ServiceSelection()
+	}
 	return &selection, err
+}
+
+func (l *VirtualNumberAdminLogic) GetCountries(service string) ([]types.VirtualNumberCountryItem, error) {
+	return public.NewVirtualNumberLogic(l.ctx, l.svcCtx).AdminCountries(service)
 }

@@ -320,14 +320,40 @@ func (l *VirtualNumberLogic) listServices(selection types.VirtualServiceSelectio
 			continue
 		}
 
-		priceToman := numberPrice(priceUSD, usdRate, margin)
+		total := p.Qty
+		if countries, restricted := selection.Rules[slug]; restricted && !admin {
+			if len(countries) == 0 {
+				continue
+			}
+			// The provider-wide minimum and stock may belong to hidden offers.
+			// -1 means "check availability" until the first live country lookup.
+			total, priceUSD = -1, 0
+			if prices, fresh := l.client.CachedPrices(slug); fresh {
+				total = 0
+				for country := range countries {
+					for op, quote := range prices[country] {
+						if !isSafeUpstreamSlug(op) || !allowsOperator(countries, country, op) || quote.Count <= 0 || quote.Cost <= 0 {
+							continue
+						}
+						total += quote.Count
+						if priceUSD == 0 || quote.Cost < priceUSD {
+							priceUSD = quote.Cost
+						}
+					}
+				}
+			}
+		}
+		var priceToman int64
+		if priceUSD > 0 {
+			priceToman = numberPrice(priceUSD, usdRate, margin)
+		}
 
 		result = append(result, types.VirtualNumberServiceItem{
 			Slug:          slug,
 			Name:          name,
 			NameFA:        nameFA,
 			Category:      p.Category,
-			TotalQty:      p.Qty,
+			TotalQty:      total,
 			MinPriceUSD:   priceUSD,
 			MinPriceToman: priceToman,
 			Icon:          icon,
@@ -363,10 +389,24 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 	if !isSafeUpstreamSlug(service) {
 		return nil, xerr.NewErrCode(xerr.VNInvalidSelection)
 	}
-	if err := l.requireVisibleService(service); err != nil {
+	countries, err := l.visibleCountries(service)
+	if err != nil {
 		return nil, err
 	}
+	return l.listCountries(service, countries)
+}
 
+// AdminCountries exposes the full catalog for a single configuration panel,
+// including countries that are hidden from shoppers.
+func (l *VirtualNumberLogic) AdminCountries(service string) ([]types.VirtualNumberCountryItem, error) {
+	service = normalizedSlug(service)
+	if !isSafeUpstreamSlug(service) {
+		return nil, xerr.NewErrCode(xerr.VNInvalidSelection)
+	}
+	return l.listCountries(service, nil)
+}
+
+func (l *VirtualNumberLogic) listCountries(service string, countries types.VirtualCountryRules) ([]types.VirtualNumberCountryItem, error) {
 	_, _, margin, usdRate, _, _ := l.getSettings()
 
 	countriesMap, err := l.client.GetPrices(service)
@@ -374,9 +414,9 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 		return nil, xerr.NewErrCode(xerr.VNProviderUnavailable)
 	}
 
-	var result []types.VirtualNumberCountryItem
+	result := make([]types.VirtualNumberCountryItem, 0, len(countriesMap))
 	for country, ops := range countriesMap {
-		if len(ops) == 0 {
+		if len(ops) == 0 || !isSafeUpstreamSlug(country) || country == "any" {
 			continue
 		}
 
@@ -388,6 +428,9 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 		var cheapestOp string
 
 		for opName, opInfo := range ops {
+			if !isSafeUpstreamSlug(opName) || !allowsOperator(countries, country, opName) {
+				continue
+			}
 			costUSD := opInfo.Cost
 			if costUSD <= 0 || opInfo.Count < 0 {
 				continue
@@ -448,8 +491,8 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 		} else {
 			// Universal fallback to ISO 3166-1 alpha-2 code
 			cleaned := strings.ToLower(strings.ReplaceAll(country, " ", ""))
-			if len(cleaned) >= 2 {
-				countryCode = cleaned[:2]
+			if len(cleaned) == 2 {
+				countryCode = cleaned
 				flagURL = fmt.Sprintf("https://flagcdn.com/w40/%s.png", countryCode)
 			}
 		}
@@ -493,7 +536,7 @@ func (l *VirtualNumberLogic) GetCatalog() ([]types.VirtualNumberCatalogItem, err
 	// ListServices already ranks popular entries first. Include custom selections.
 	var topServices []types.VirtualNumberServiceItem
 	for _, s := range services {
-		if s.TotalQty > 0 {
+		if s.TotalQty != 0 {
 			topServices = append(topServices, s)
 		}
 		if len(topServices) >= 6 {
@@ -563,8 +606,12 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		return nil, xerr.NewErrCodeMsg(xerr.VNInvalidSelection, "پارامترهای انتخاب شماره مجازی نامعتبر است")
 	}
 
-	if err := l.requireVisibleService(service); err != nil {
+	countries, err := l.visibleCountries(service)
+	if err != nil {
 		return nil, err
+	}
+	if country == "any" || !allowsOperator(countries, country, operator) {
+		return nil, xerr.NewErrCodeMsg(xerr.VNInvalidSelection, "این کشور یا اپراتور برای سرویس انتخابی ارائه نمی‌شود")
 	}
 	if !NewPaymentLogic(l.ctx, l.svcCtx).walletAvailable() {
 		return nil, xerr.NewErrCode(xerr.VNWalletDisabled)

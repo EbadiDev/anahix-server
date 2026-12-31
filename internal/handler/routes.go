@@ -350,6 +350,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				protected.POST("/settings/virtual-numbers", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateVirtualNumberSettings)
 				protected.GET("/virtual-numbers/orders", admHandler.ListVirtualOrders)
 				protected.GET("/virtual-numbers/services", admHandler.GetVirtualServices)
+				protected.GET("/virtual-numbers/countries", admHandler.GetVirtualCountries)
 				protected.POST("/virtual-numbers/services", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateVirtualServices)
 
 				// Delivery Engine & Instant Fulfillment Provider Management

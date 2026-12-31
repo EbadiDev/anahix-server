@@ -3,6 +3,33 @@ syntax = "v1"
 type VirtualServiceSelection {
     ShowAll bool `json:"show_all"`
     Selected []string `json:"selected"`
+    Rules map[string]map[string][]string `json:"rules,optional"`
+}
+
+type VirtualCountryQuery {
+    Service string `form:"service"`
+}
+
+type VirtualOperator {
+    Operator string `json:"operator"`
+    CostUSD float64 `json:"cost_usd"`
+    PriceToman int64 `json:"price_toman"`
+    Count int `json:"count"`
+    Rate float64 `json:"rate"`
+}
+
+type VirtualCountry {
+    Country string `json:"country"`
+    CountryNameFA string `json:"country_name_fa"`
+    CountryFlag string `json:"country_flag"`
+    CountryCode string `json:"country_code,optional"`
+    FlagURL string `json:"flag_url,optional"`
+    TotalStock int `json:"total_stock"`
+    BestRate float64 `json:"best_rate"`
+    CheapestPriceToman int64 `json:"cheapest_price_toman"`
+    CheapestPriceUSD float64 `json:"cheapest_price_usd"`
+    DefaultOperator string `json:"default_operator"`
+    Operators []VirtualOperator `json:"operators"`
 }
 
 type VirtualService {
@@ -31,6 +58,10 @@ service anahix {
     @doc "All upstream services and saved selection. Empty services means upstream unavailable."
     @handler GetVirtualServices
     get /services returns (AdminVirtualServices)
+
+    @doc "All country and operator offers for the requested service, regardless of storefront visibility."
+    @handler GetVirtualCountries
+    get /countries (VirtualCountryQuery) returns ([]VirtualCountry)
 
     @doc "Super admin only. Missing configuration shows all. False and [] hides all. Existing orders remain accessible."
     @handler UpdateVirtualServices

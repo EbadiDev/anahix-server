@@ -126,6 +126,15 @@ func (c *Client) GetProducts() (map[string]ProductRawInfo, error) {
 	return result, nil
 }
 
+// CachedPrices returns an immutable snapshot without a network request.
+// Catalog summaries must not trigger a price fetch for every service.
+func (c *Client) CachedPrices(product string) (map[string]map[string]OperatorRawInfo, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	cached, ok := c.priceCache[product]
+	return cached, ok && time.Since(c.priceTime[product]) < 2*time.Minute
+}
+
 // GetPrices fetches live prices and operator stock for a specific service
 func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInfo, error) {
 	product = strings.ToLower(strings.TrimSpace(product))
@@ -133,12 +142,9 @@ func (c *Client) GetPrices(product string) (map[string]map[string]OperatorRawInf
 		return nil, errors.New("نام سرویس برای دریافت قیمت‌ها مشخص نشده است")
 	}
 
-	c.mu.RLock()
-	if cached, ok := c.priceCache[product]; ok && time.Since(c.priceTime[product]) < 2*time.Minute {
-		c.mu.RUnlock()
+	if cached, ok := c.CachedPrices(product); ok {
 		return cached, nil
 	}
-	c.mu.RUnlock()
 
 	url := fmt.Sprintf("%s/guest/prices?product=%s", c.baseURL, url.QueryEscape(product))
 	resp, err := c.httpClient.Get(url)
