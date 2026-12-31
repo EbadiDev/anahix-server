@@ -2,10 +2,12 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/EbadiDev/anahix-server/internal/logic/public"
 	"github.com/EbadiDev/anahix-server/internal/model"
 	"github.com/EbadiDev/anahix-server/internal/svc"
 	"github.com/EbadiDev/anahix-server/internal/types"
@@ -215,3 +217,36 @@ func (l *VirtualNumberAdminLogic) ListVirtualOrders() ([]model.VirtualNumberOrde
 	return orders, err
 }
 
+func (l *VirtualNumberAdminLogic) GetServices() (*types.AdminVirtualServices, error) {
+	vn := public.NewVirtualNumberLogic(l.ctx, l.svcCtx)
+	selection, err := vn.ServiceSelection()
+	if err != nil {
+		return nil, err
+	}
+	services, err := vn.AdminServices()
+	if err != nil {
+		// The admin can still hide services during a provider outage.
+		services = []types.VirtualNumberServiceItem{}
+	}
+	return &types.AdminVirtualServices{VirtualServiceSelection: selection, Services: services}, nil
+}
+
+func (l *VirtualNumberAdminLogic) UpdateServices(req types.VirtualServiceSelectionRequest) (*types.VirtualServiceSelection, error) {
+	selection, err := public.NormalizeVirtualSelection(req)
+	if err != nil {
+		return nil, err
+	}
+	value, err := json.Marshal(selection)
+	if err != nil {
+		return nil, err
+	}
+	item := model.SystemSetting{
+		Category: "virtual_numbers", Key: public.VirtualServiceSelectionKey, Value: string(value), Type: "json",
+		Desc: "سرویس‌های قابل نمایش و خرید شماره مجازی",
+	}
+	err = l.svcCtx.DB.WithContext(l.ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at", "deleted_at"}),
+	}).Create(&item).Error
+	return &selection, err
+}

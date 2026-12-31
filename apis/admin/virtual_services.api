@@ -1,0 +1,38 @@
+syntax = "v1"
+
+type VirtualServiceSelection {
+    ShowAll bool `json:"show_all"`
+    Selected []string `json:"selected"`
+}
+
+type VirtualService {
+    Slug string `json:"slug"`
+    Name string `json:"name"`
+    NameFA string `json:"name_fa"`
+    Category string `json:"category"`
+    TotalQty int `json:"total_qty"`
+    MinPriceUSD float64 `json:"min_price_usd"`
+    MinPriceToman int64 `json:"min_price_toman"`
+    Icon string `json:"icon"`
+    IsPopular bool `json:"is_popular"`
+}
+
+type AdminVirtualServices {
+    VirtualServiceSelection
+    Services []VirtualService `json:"services"`
+}
+
+@server (
+    prefix: /api/v1/admin/virtual-numbers
+    group: admin/virtual-numbers
+    middleware: AdminAuthMiddleware
+)
+service anahix {
+    @doc "All upstream services and saved selection. Empty services means upstream unavailable."
+    @handler GetVirtualServices
+    get /services returns (AdminVirtualServices)
+
+    @doc "Super admin only. Missing configuration shows all. False and [] hides all. Existing orders remain accessible."
+    @handler UpdateVirtualServices
+    post /services (VirtualServiceSelection) returns (VirtualServiceSelection)
+}

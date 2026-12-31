@@ -323,7 +323,7 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 
 				// Customer In-App Account Notifications Management
 				protected.GET("/customer-notifications/policy", admHandler.GetInboxPolicy)
-				protected.PUT("/customer-notifications/policy", admHandler.SetInboxPolicy)
+				protected.PUT("/customer-notifications/policy", middleware.RequireAdminRoles("super_admin"), admHandler.SetInboxPolicy)
 				protected.GET("/customer-notifications", admHandler.ListCustomerNotifications)
 				protected.POST("/customer-notifications", admHandler.SendCustomerNotification)
 				protected.DELETE("/customer-notifications/:id", admHandler.DeleteCustomerNotification)
@@ -349,6 +349,8 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				protected.GET("/settings/virtual-numbers", admHandler.GetVirtualNumberSettings)
 				protected.POST("/settings/virtual-numbers", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateVirtualNumberSettings)
 				protected.GET("/virtual-numbers/orders", admHandler.ListVirtualOrders)
+				protected.GET("/virtual-numbers/services", admHandler.GetVirtualServices)
+				protected.POST("/virtual-numbers/services", middleware.RequireAdminRoles("super_admin"), admHandler.UpdateVirtualServices)
 
 				// Delivery Engine & Instant Fulfillment Provider Management
 				protected.GET("/settings/instant-delivery", admHandler.GetInstantDeliverySettings)

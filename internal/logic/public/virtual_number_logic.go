@@ -258,8 +258,23 @@ var CountryMeta = map[string]struct {
 	"ethiopia":    {"اتیوپی", "🇪🇹", "et"},
 }
 
-// ListServices returns all active services dynamically fetched from 5SIM
 func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, error) {
+	selection, err := l.ServiceSelection()
+	if err != nil {
+		return nil, err
+	}
+	if !selection.ShowAll && len(selection.Selected) == 0 {
+		return []types.VirtualNumberServiceItem{}, nil
+	}
+	return l.listServices(selection, false)
+}
+
+// AdminServices includes out-of-stock entries so visibility survives restocks.
+func (l *VirtualNumberLogic) AdminServices() ([]types.VirtualNumberServiceItem, error) {
+	return l.listServices(types.VirtualServiceSelection{ShowAll: true}, true)
+}
+
+func (l *VirtualNumberLogic) listServices(selection types.VirtualServiceSelection, admin bool) ([]types.VirtualNumberServiceItem, error) {
 	_, _, margin, usdRate, _, _ := l.getSettings()
 
 	rawProducts, err := l.client.GetProducts()
@@ -273,9 +288,18 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 		popularMap[s] = idx + 1
 	}
 
+	allowed := make(map[string]bool, len(selection.Selected))
+	if !selection.ShowAll {
+		for _, slug := range selection.Selected {
+			allowed[slug] = true
+		}
+	}
 	result := make([]types.VirtualNumberServiceItem, 0, len(rawProducts))
 	for slug, p := range rawProducts {
-		if p.Qty <= 0 && popularMap[slug] == 0 {
+		if !isSafeUpstreamSlug(slug) || (!selection.ShowAll && !allowed[slug]) {
+			continue
+		}
+		if !admin && p.Qty <= 0 && popularMap[slug] == 0 && !allowed[slug] {
 			continue // skip empty non-popular services
 		}
 
@@ -292,7 +316,7 @@ func (l *VirtualNumberLogic) ListServices() ([]types.VirtualNumberServiceItem, e
 		}
 
 		priceUSD := p.Price
-		if priceUSD <= 0 {
+		if !admin && priceUSD <= 0 {
 			continue
 		}
 
@@ -338,6 +362,9 @@ func (l *VirtualNumberLogic) ListCountriesForService(service string) ([]types.Vi
 	service = strings.ToLower(strings.TrimSpace(service))
 	if !isSafeUpstreamSlug(service) {
 		return nil, xerr.NewErrCode(xerr.VNInvalidSelection)
+	}
+	if err := l.requireVisibleService(service); err != nil {
+		return nil, err
 	}
 
 	_, _, margin, usdRate, _, _ := l.getSettings()
@@ -463,10 +490,10 @@ func (l *VirtualNumberLogic) GetCatalog() ([]types.VirtualNumberCatalogItem, err
 		return nil, err
 	}
 
-	// Take top 6 popular services
+	// ListServices already ranks popular entries first. Include custom selections.
 	var topServices []types.VirtualNumberServiceItem
 	for _, s := range services {
-		if s.IsPopular {
+		if s.TotalQty > 0 {
 			topServices = append(topServices, s)
 		}
 		if len(topServices) >= 6 {
@@ -536,6 +563,9 @@ func (l *VirtualNumberLogic) CreateOrder(req *types.BuyVirtualNumberRequest) (*t
 		return nil, xerr.NewErrCodeMsg(xerr.VNInvalidSelection, "پارامترهای انتخاب شماره مجازی نامعتبر است")
 	}
 
+	if err := l.requireVisibleService(service); err != nil {
+		return nil, err
+	}
 	if !NewPaymentLogic(l.ctx, l.svcCtx).walletAvailable() {
 		return nil, xerr.NewErrCode(xerr.VNWalletDisabled)
 	}
