@@ -13,6 +13,7 @@ import (
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SiteAdminLogic handles announcements, customer notifications, and payment
@@ -276,4 +277,47 @@ func (l *SiteAdminLogic) UpdatePaymentGateway(idStr string, in UpdatePaymentGate
 	resp := p
 	resp.Config = secretstore.MaskJSON(plainConfig)
 	return &resp, nil
+}
+
+func (l *SiteAdminLogic) CreateGateway(platform, name string) (*model.Payment, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, xerr.NewErrMsg("نام درگاه را وارد کنید")
+	}
+	p := model.Payment{Platform: model.PaymentPlatform(platform), Name: name, NameFA: name, Config: "{}", DisplayMode: "hidden"}
+	switch p.Platform {
+	case model.PlatformZarinpal, model.PlatformPayPing, model.PlatformCardToCard, model.PlatformCrypto:
+	default:
+		return nil, xerr.NewErrMsg("نوع درگاه پشتیبانی نمی‌شود")
+	}
+	err := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		var wallet model.Payment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("platform = ?", model.PlatformBalance).First(&wallet).Error; err != nil {
+			return err
+		}
+		var count int64
+		if err := tx.Model(&model.Payment{}).Where("platform = ?", platform).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return xerr.NewErrMsg("این درگاه قبلاً اضافه شده است")
+		}
+		return tx.Create(&p).Error
+	})
+	return &p, err
+}
+func (l *SiteAdminLogic) RemoveGateway(id string) error {
+	return l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		var p model.Payment
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&p, "id = ?", id).Error; err != nil {
+			return xerr.NewErrMsg("درگاه یافت نشد")
+		}
+		if p.Platform == model.PlatformBalance || p.Id <= 0 {
+			return xerr.NewErrMsg("کیف پول اصلی قابل حذف نیست")
+		}
+		if p.Enable {
+			return xerr.NewErrMsg("پیش از حذف درگاه را غیرفعال کنید")
+		}
+		return tx.Delete(&p).Error
+	})
 }

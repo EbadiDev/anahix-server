@@ -338,6 +338,8 @@ func RegisterRoutes(r *gin.Engine, svcCtx *svc.ServiceContext) {
 				// Payment Gateways Management
 				protected.GET("/payments", admHandler.ListPaymentGateways)
 				protected.POST("/payments/payping/lookup", middleware.RequireAdminRoles("super_admin"), middleware.RateLimitByIP(15, time.Minute), admHandler.LookupPayPing)
+				protected.POST("/payments", middleware.RequireAdminRoles("super_admin"), admHandler.CreateGateway)
+				protected.DELETE("/payments/:id", middleware.RequireAdminRoles("super_admin"), admHandler.RemoveGateway)
 				protected.PUT("/payments/:id", middleware.RequireAdminRoles("super_admin"), admHandler.UpdatePaymentGateway)
 
 				// SMS Gateway (SMS.ir) Settings & Testing

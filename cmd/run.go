@@ -335,7 +335,7 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 
 	// Ensure PayPing official gateway exists in database
 	var paypingCount int64
-	db.Model(&model.Payment{}).Where("platform = ?", model.PlatformPayPing).Count(&paypingCount)
+	db.Unscoped().Model(&model.Payment{}).Where("platform = ?", model.PlatformPayPing).Count(&paypingCount)
 	if paypingCount == 0 {
 		paypingGateway := model.Payment{
 			Id:          4,

@@ -1087,6 +1087,22 @@ func (h *AdminHandler) UpdateOrderStatus(c *gin.Context) {
 	result.HttpResult(c, gin.H{"updated": true, "message": "وضعیت سفارش با موفقیت به‌روزرسانی شد"}, err)
 }
 
+func (h *AdminHandler) CreateGateway(c *gin.Context) {
+	var req struct {
+		Platform string `json:"platform" binding:"required"`
+		Name     string `json:"name" binding:"required,max=100"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		result.ParamErrorResult(c, err)
+		return
+	}
+	data, err := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx).CreateGateway(req.Platform, req.Name)
+	result.HttpResult(c, data, err)
+}
+func (h *AdminHandler) RemoveGateway(c *gin.Context) {
+	err := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx).RemoveGateway(c.Param("id"))
+	result.HttpResult(c, err == nil, err)
+}
 func (h *AdminHandler) ListPaymentGateways(c *gin.Context) {
 	l := admin.NewSiteAdminLogic(c.Request.Context(), h.svcCtx)
 	payments, err := l.ListPaymentGateways()
