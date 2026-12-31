@@ -746,9 +746,12 @@ func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductReques
 	case fulfillment.ProviderNexora:
 		return nil, xerr.NewErrMsg("وارد کردن این محصول تا تأیید قیمت تأمین‌کننده غیرفعال است")
 	}
-	// Check if slug already exists
-	var existing model.Product
-	err := l.svcCtx.DB.WithContext(l.ctx).Where("slug = ?", req.Slug).First(&existing).Error
+	req.Slug = strings.TrimSpace(req.Slug)
+	req.ProviderKey = strings.ToLower(strings.TrimSpace(req.ProviderKey))
+	req.ExternalProductID = strings.TrimSpace(req.ExternalProductID)
+	if req.Slug == "" || req.ProviderKey == "" || req.ExternalProductID == "" || len([]rune(req.Slug)) > 120 || len([]rune(req.ExternalProductID)) > 120 || req.PriceToman <= 0 {
+		return nil, xerr.NewErrCode(xerr.InvalidParams)
+	}
 
 	numericID, _ := strconv.ParseInt(req.ExternalProductID, 10, 64)
 
@@ -853,24 +856,58 @@ func (l *DeliveryEngineLogic) ImportBotProduct(req *types.ImportBotProductReques
 		prod.SupplierStockSyncedAt = &now
 	}
 
-	if err == nil {
-		// Update existing
-		prod.ID = existing.ID
-		if err := l.svcCtx.DB.WithContext(l.ctx).Save(&prod).Error; err != nil {
-			return nil, err
-		}
-		upsertSupplierBinding(l.svcCtx.DB.WithContext(l.ctx), prod.ID, req.ProviderKey, req.ExternalProductID)
-		return &prod, nil
-	}
-
-	// Create new
-	prod.ID = uuid.New()
-	if err := l.svcCtx.DB.WithContext(l.ctx).Create(&prod).Error; err != nil {
+	if err := createSupplierDraft(l.svcCtx.DB.WithContext(l.ctx), &prod); err != nil {
 		return nil, err
 	}
-	upsertSupplierBinding(l.svcCtx.DB.WithContext(l.ctx), prod.ID, req.ProviderKey, req.ExternalProductID)
-
 	return &prod, nil
+}
+
+// Import is create-only. A retry must never overwrite a reviewed or published product.
+func createSupplierDraft(db *gorm.DB, prod *model.Product) error {
+	prod.ID = uuid.New()
+	prod.IsActive = false
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var existing model.Product
+		lookup := tx.Unscoped().Select("id", "deleted_at").Where("slug = ?", prod.Slug).Take(&existing).Error
+		switch {
+		case errors.Is(lookup, gorm.ErrRecordNotFound):
+		case lookup != nil:
+			return lookup
+		case !existing.DeletedAt.Valid:
+			return xerr.NewErrCode(xerr.ProductSlugConflict)
+		default:
+			// A soft-deleted row still occupies the unique slug. Keep its ID and history.
+			if err := tx.Unscoped().Model(&model.Product{}).Where("id = ? AND deleted_at IS NOT NULL", existing.ID).UpdateColumn("slug", "archived-"+existing.ID.String()).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(prod).Error; err != nil {
+			return err
+		}
+		// GORM applies default:true to zero booleans. Override before commit.
+		if err := tx.Model(prod).UpdateColumn("is_active", false).Error; err != nil {
+			return err
+		}
+		prod.IsActive = false
+		sourceKey := prod.ExternalProvider
+		if sourceKey == "third_party_api" {
+			sourceKey = fulfillment.ProviderInsightX
+		}
+		return tx.Create(&model.ProductSourceBinding{ProductID: prod.ID, SourceKey: sourceKey, ExternalID: prod.ExternalProductIDStr, Priority: 100, Enabled: true}).Error
+	})
+	if err == nil {
+		return nil
+	}
+	var coded *xerr.CodeError
+	if errors.As(err, &coded) {
+		return coded
+	}
+	// Also handle competing inserts that passed the initial lookup.
+	var count int64
+	if db.Model(&model.Product{}).Where("slug = ?", prod.Slug).Count(&count).Error == nil && count > 0 {
+		return xerr.NewErrCode(xerr.ProductSlugConflict)
+	}
+	return xerr.NewErrCode(xerr.DatabaseError)
 }
 
 // Store Categories logic
@@ -900,7 +937,15 @@ func (l *DeliveryEngineLogic) CreateStoreCategory(req *types.CreateStoreCategory
 			cat.ParentID = &pid
 		}
 	}
-	return l.svcCtx.DB.WithContext(l.ctx).Create(&cat).Error
+	return l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&cat).Error; err != nil {
+			return err
+		}
+		if !req.IsActive {
+			return tx.Model(&cat).UpdateColumn("is_active", false).Error
+		}
+		return nil
+	})
 }
 
 func (l *DeliveryEngineLogic) UpdateStoreCategory(id string, req *types.UpdateStoreCategoryRequest) error {

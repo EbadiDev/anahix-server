@@ -23,8 +23,8 @@ func TestRunSchemaMigrationsIsTrackedAndIdempotent(t *testing.T) {
 	if err := db.Table("schema_migrations").Count(&count).Error; err != nil {
 		t.Fatalf("count migrations: %v", err)
 	}
-	if count != 6 {
-		t.Fatalf("expected exactly 6 tracked migrations, got %d", count)
+	if count != 7 {
+		t.Fatalf("expected exactly 7 tracked migrations, got %d", count)
 	}
 	if !db.Migrator().HasTable("orders") || !db.Migrator().HasTable("login_attempts") {
 		t.Fatal("baseline schema tables were not created")

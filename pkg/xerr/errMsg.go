@@ -12,6 +12,7 @@ var message = map[uint32]string{
 	ProductNotFound:     "محصول مورد نظر یافت نشد",
 	ProductInactive:     "محصول در حال حاضر غیرفعال است",
 	OutOfStock:          "موجودی این محصول به اتمام رسیده است",
+	ProductSlugConflict: "این اسلاگ قبلاً ثبت شده است. محصول موجود را ویرایش کنید یا اسلاگ دیگری بنویسید.",
 	InvalidItemPayload:  "اطلاعات آیتم دیجیتال نامعتبر است",
 	OrderNotFound:       "سفارش مورد نظر یافت نشد",
 	OrderExpired:        "مهلت پرداخت سفارش منقضی شده است",

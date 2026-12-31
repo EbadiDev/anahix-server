@@ -68,7 +68,7 @@ func httpStatusForCode(code uint32) int {
 		return http.StatusForbidden
 	case xerr.NotFound, xerr.ProductNotFound, xerr.OrderNotFound:
 		return http.StatusNotFound
-	case xerr.OutOfStock, xerr.ProductInactive, xerr.OrderInvalidStatus, xerr.OrderAlreadyPaid, xerr.OrderExpired, xerr.TwoFactorExpired:
+	case xerr.ProductSlugConflict, xerr.OutOfStock, xerr.ProductInactive, xerr.OrderInvalidStatus, xerr.OrderAlreadyPaid, xerr.OrderExpired, xerr.TwoFactorExpired:
 		return http.StatusConflict
 	case xerr.InvalidAccessToken, xerr.TwoFactorRequired:
 		return http.StatusUnauthorized

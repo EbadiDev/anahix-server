@@ -17,6 +17,7 @@ const (
 	ProductInactive    uint32 = 20002
 	OutOfStock         uint32 = 20003
 	InvalidItemPayload uint32 = 20004
+	ProductSlugConflict uint32 = 20005
 
 	// Order & Fulfillment errors
 	OrderNotFound       uint32 = 30001

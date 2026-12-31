@@ -531,7 +531,7 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 	}
 
 	// Update existing sample products with Group Tags and provider mappings
-	db.Model(&model.Product{}).Where("slug LIKE ?", "%gemini%").Updates(map[string]interface{}{
+	db.Model(&model.Product{}).Where("COALESCE(external_product_id_str, '') = '' AND slug LIKE ?", "%gemini%").Updates(map[string]interface{}{
 		"group_tag":             "gemini",
 		"group_title_fa":        "گوگل جمینای (Google Gemini)",
 		"delivery_strategy":     "third_party_instant",
@@ -539,13 +539,13 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 		"external_product_id":   14,
 		"external_product_name": "Gemini Pro 18 Months",
 	})
-	db.Model(&model.Product{}).Where("slug LIKE ?", "%chatgpt%").Updates(map[string]interface{}{
+	db.Model(&model.Product{}).Where("COALESCE(external_product_id_str, '') = '' AND slug LIKE ?", "%chatgpt%").Updates(map[string]interface{}{
 		"group_tag":         "chatgpt",
 		"group_title_fa":    "اوپن‌ای‌آی و چت‌جی‌پی‌تی (ChatGPT)",
 		"delivery_strategy": "manual_operator",
 		"external_provider": "third_party_api",
 	})
-	db.Model(&model.Product{}).Where("slug LIKE ?", "%claude%").Updates(map[string]interface{}{
+	db.Model(&model.Product{}).Where("COALESCE(external_product_id_str, '') = '' AND slug LIKE ?", "%claude%").Updates(map[string]interface{}{
 		"group_tag":         "claude",
 		"group_title_fa":    "سرویس‌های انتروپیک کلود (Anthropic Claude)",
 		"delivery_strategy": "manual_operator",

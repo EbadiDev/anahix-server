@@ -103,6 +103,22 @@ func RunSchemaMigrations(db *gorm.DB) error {
 				})
 			},
 		},
+		{
+			Version: "0007", Name: "product_presentation_fields",
+			Up: func(db *gorm.DB) error {
+				// Existing installations have already recorded the Product baseline.
+				// Check columns individually so partially applied MySQL DDL is retryable.
+				m := db.Migrator()
+				for _, field := range []string{"DurationDays", "IsShared", "CustomStockText"} {
+					if !m.HasColumn(&model.Product{}, field) {
+						if err := m.AddColumn(&model.Product{}, field); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			},
+		},
 	}
 
 	for _, step := range steps {

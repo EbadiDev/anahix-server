@@ -381,11 +381,10 @@ func (l *SupplierOpsLogic) BulkImportSupplierProducts(req *types.BulkImportSuppl
 			SupplierDeliveryKind: sp.DeliveryKind, SupplierWarranty: sp.Warranty,
 			SupplierTiersJSON: sp.TiersJSON, SupplierStock: sp.Stock, SupplierShopStock: sp.ShopStock,
 		}
-		if err := l.svcCtx.DB.WithContext(l.ctx).Create(&prod).Error; err != nil {
+		if err := createSupplierDraft(l.svcCtx.DB.WithContext(l.ctx), &prod); err != nil {
 			skipped++
 			continue
 		}
-		l.EnsurePrimaryBinding(prod.ID, sourceKey, sp.ExternalID)
 		imported++
 		productIDs = append(productIDs, prod.ID.String())
 	}

@@ -47,7 +47,7 @@ func TestStorefrontUpgrade(t *testing.T) {
 	if err := db.Table(orders).Where("id = ? AND offer_plan_id IS NULL AND price_version IS NULL", "old").Count(&count).Error; err != nil || count != 1 {
 		t.Fatal("lost legacy offer", err)
 	}
-	if err := db.Table(table).Where("id = ? AND storefront IS NULL", "old").Count(&count).Error; err != nil || count != 1 {
+	if err := db.Table(table).Where("id = ? AND storefront IS NULL AND duration_days = 0 AND is_shared = false AND custom_stock_text IS NULL", "old").Count(&count).Error; err != nil || count != 1 {
 		t.Fatal(err, count)
 	}
 }
