@@ -24,7 +24,7 @@ func NewInboxLogic(ctx context.Context, svcCtx *svc.ServiceContext) *InboxLogic 
 
 func (l *InboxLogic) Policy() (types.InboxPolicy, error) {
 	var setting model.SystemSetting
-	q := l.svc.DB.WithContext(l.ctx).Where("key = ?", inboxKey).Limit(1).Find(&setting)
+	q := l.svc.DB.WithContext(l.ctx).Where(map[string]any{"key": inboxKey}).Limit(1).Find(&setting)
 	var p types.InboxPolicy
 	if q.Error != nil {
 		return p, xerr.NewErrCode(xerr.DatabaseError)

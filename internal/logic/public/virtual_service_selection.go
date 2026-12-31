@@ -34,7 +34,7 @@ func NormalizeVirtualSelection(req types.VirtualServiceSelectionRequest) (types.
 
 func (l *VirtualNumberLogic) ServiceSelection() (types.VirtualServiceSelection, error) {
 	var setting model.SystemSetting
-	query := l.svcCtx.DB.WithContext(l.ctx).Where("key = ?", VirtualServiceSelectionKey).Limit(1).Find(&setting)
+	query := l.svcCtx.DB.WithContext(l.ctx).Where(map[string]any{"key": VirtualServiceSelectionKey}).Limit(1).Find(&setting)
 	if query.Error != nil {
 		return types.VirtualServiceSelection{}, query.Error
 	}
