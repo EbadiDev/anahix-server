@@ -49,8 +49,7 @@ func (a *LootPagluAdapter) GetBalance(client *http.Client, cfg ProviderConfig) (
 		return nil, errors.New("کلید API لوت پاگلو نامعتبر است (401)")
 	}
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای HTTP لوت پاگلو: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -94,8 +93,7 @@ func (a *LootPagluAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) (
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("کد خطای کاتالوگ لوت پاگلو: %d (%s)", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
@@ -114,11 +112,15 @@ func (a *LootPagluAdapter) GetCatalog(client *http.Client, cfg ProviderConfig) (
 		return nil, err
 	}
 
-	var list []ProviderProductDTO
+	if data.Services == nil || data.Status != "success" {
+		return nil, errResellerResponse
+	}
+	list := make([]ProviderProductDTO, 0, len(data.Services))
 	for _, p := range data.Services {
 		price := p.Prices.CryptoPrice
 		if price <= 0 {
-			price = p.Prices.UPIPrice / 85.0 // fallback conversion if needed
+			// INR-only offers cannot be sold through the crypto wallet.
+			continue
 		}
 
 		payloadType := "license_code"
@@ -182,7 +184,7 @@ func (a *LootPagluAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, 
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -190,14 +192,13 @@ func (a *LootPagluAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, 
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, errors.New("کلید API لوت پاگلو نامعتبر است (401)")
 	}
-	if resp.StatusCode == http.StatusBadRequest {
-		return nil, fmt.Errorf("خطای درخواست لوت پاگلو (400): %s", string(body))
-	}
+
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("خطای ثبت سفارش لوت پاگلو (%d): %s", resp.StatusCode, string(body))
+		return nil, supplierStatusError(resp.StatusCode)
 	}
 
 	var data struct {
+		Currency  string
 		Status    string   `json:"status"`
 		Message   string   `json:"message"`
 		Success   bool     `json:"success"`
@@ -209,10 +210,18 @@ func (a *LootPagluAdapter) CreateOrder(client *http.Client, cfg ProviderConfig, 
 		return nil, fmt.Errorf("خطا در پارس پاسخ لوت پاگلو: %w", err)
 	}
 
+	if !data.Success || data.Status != "success" || data.OrderID == "" || data.Currency != "crypto" || len(data.Products) != qty {
+		return nil, errResellerResponse
+	}
+	for _, value := range data.Products {
+		if strings.TrimSpace(value) == "" {
+			return nil, errResellerResponse
+		}
+	}
 	delivered := ""
 	payloadType := "license_code"
 	if len(data.Products) > 0 {
-		delivered = data.Products[0]
+		delivered = strings.Join(data.Products, "\n")
 		if strings.HasPrefix(delivered, "http") {
 			payloadType = "activation_link"
 		}

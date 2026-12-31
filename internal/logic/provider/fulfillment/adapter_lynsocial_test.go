@@ -81,7 +81,7 @@ func TestLiveSupplierCatalog(t *testing.T) {
 	}
 	m := NewManager()
 	m.httpClient.Timeout = 30 * time.Second
-	for _, key := range []string{ProviderPixVerify, ProviderGeminiProSub, ProviderLynsocial, ProviderAISUBS, ProviderGeminiAiSub, ProviderStackVault} {
+	for _, key := range []string{ProviderPixVerify, ProviderGeminiProSub, ProviderLynsocial, ProviderAISUBS, ProviderGeminiAiSub, ProviderJeroAccounts, ProviderLootPaglu, ProviderInsightX, ProviderStackVault} {
 		secret := os.Getenv("ANAHIX_TEST_" + strings.ToUpper(key))
 		if secret == "" {
 			continue
