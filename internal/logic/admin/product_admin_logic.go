@@ -2,7 +2,10 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/EbadiDev/anahix-server/internal/logic/notification"
@@ -11,6 +14,7 @@ import (
 	"github.com/EbadiDev/anahix-server/internal/types"
 	"github.com/EbadiDev/anahix-server/pkg/xerr"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type ProductAdminLogic struct {
@@ -65,22 +69,85 @@ func (l *ProductAdminLogic) ListProducts() ([]model.Product, error) {
 	return products, nil
 }
 
-func (l *ProductAdminLogic) CreateProduct(p *model.Product) (*model.Product, error) {
+// Persist explicit zero values in the same transaction as GORM's defaulted insert.
+func (l *ProductAdminLogic) CreateFromEditor(req *types.AdminCreateProductRequest) (*model.Product, error) {
+	p := &req.Product
+	overrides := map[string]any{}
+	if req.Active != nil {
+		overrides["is_active"] = *req.Active
+	}
+	if req.Sales != nil {
+		overrides["show_sales_count"] = *req.Sales
+	}
+	if req.Progress != nil {
+		overrides["show_progress"] = *req.Progress
+	}
+	if req.Snooze != nil {
+		overrides["pre_purchase_snooze_days"] = *req.Snooze
+	}
+	if req.Rating != nil {
+		overrides["rating_average"] = *req.Rating
+	}
+	if req.Hours != nil {
+		overrides["operating_hours"] = *req.Hours
+	}
+	if req.Snooze != nil && *req.Snooze < 0 {
+		return nil, xerr.NewErrMsg("تعداد روزهای یادآوری نمی‌تواند منفی باشد")
+	}
+	if err := validateProductPresentation(p); err != nil {
+		return nil, err
+	}
 	if p.ID == uuid.Nil {
 		p.ID = uuid.New()
 	}
-
 	if err := l.validateStorefront(p.ID, p.Storefront); err != nil {
 		return nil, err
 	}
 	if p.Slug == "" {
 		p.Slug = fmt.Sprintf("prod-%s", p.ID.String()[:8])
 	}
-
-	if err := l.svcCtx.DB.WithContext(l.ctx).Create(p).Error; err != nil {
+	err := l.svcCtx.DB.WithContext(l.ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(p).Error; err != nil {
+			return err
+		}
+		if len(overrides) == 0 {
+			return nil
+		}
+		if err := tx.Model(p).Updates(overrides).Error; err != nil {
+			return err
+		}
+		return tx.First(p, "id = ?", p.ID).Error
+	})
+	if err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
+	return p, nil
+}
 
+func validateProductPresentation(p *model.Product) error {
+	if p.DurationDays < 0 || p.PrePurchaseSnoozeDays < 0 {
+		return xerr.NewErrMsg("مدت و تعداد روزهای یادآوری باید نامنفی باشند")
+	}
+	var gallery []string
+	if raw := strings.TrimSpace(p.GalleryJSON); raw != "" {
+		if !strings.HasPrefix(raw, "[") || json.Unmarshal([]byte(raw), &gallery) != nil {
+			return xerr.NewErrMsg("گالری باید فهرست نشانی تصاویر باشد")
+		}
+		for _, image := range gallery {
+			if strings.TrimSpace(image) == "" {
+				return xerr.NewErrMsg("نشانی خالی در گالری مجاز نیست")
+			}
+		}
+	}
+	return nil
+}
+
+func (l *ProductAdminLogic) CreateProduct(p *model.Product) (*model.Product, error) {
+	created, err := l.CreateFromEditor(&types.AdminCreateProductRequest{Product: *p})
+	if err != nil {
+		return nil, err
+	}
+	*p = *created
 	return p, nil
 }
 
@@ -127,6 +194,58 @@ func (l *ProductAdminLogic) UpdateProduct(prodID uuid.UUID, req *types.AdminUpda
 
 	wasOutOfStock := existing.StockMode == "out_of_stock" || (existing.StockMode == "manual" && existing.ManualStock <= 0)
 
+	if req.DurationDays != nil {
+		existing.DurationDays = *req.DurationDays
+	}
+	if req.IsShared != nil {
+		existing.IsShared = *req.IsShared
+	}
+	if req.CustomStockText != nil {
+		existing.CustomStockText = *req.CustomStockText
+	}
+	if req.GalleryJSON != nil {
+		existing.GalleryJSON = *req.GalleryJSON
+	}
+	if req.PrePurchaseNotice != nil {
+		existing.PrePurchaseNotice = *req.PrePurchaseNotice
+	}
+	if req.PrePurchaseNoticeMode != nil {
+		existing.PrePurchaseNoticeMode = *req.PrePurchaseNoticeMode
+	}
+	if req.PrePurchaseSnoozeDays != nil {
+		existing.PrePurchaseSnoozeDays = *req.PrePurchaseSnoozeDays
+	}
+	if req.ParentCategorySlug != nil {
+		existing.ParentCategorySlug = *req.ParentCategorySlug
+	}
+	if req.CategorySlug != nil {
+		existing.CategorySlug = *req.CategorySlug
+	}
+	if req.ShowSalesCount != nil {
+		existing.ShowSalesCount = *req.ShowSalesCount
+	}
+	if req.ShowProgress != nil {
+		existing.ShowProgress = *req.ShowProgress
+	}
+	if req.RequiredCustomerInput != nil {
+		existing.RequiredCustomerInput = *req.RequiredCustomerInput
+	}
+	if req.DeliveredPayloadType != nil {
+		existing.DeliveredPayloadType = *req.DeliveredPayloadType
+	}
+	if req.BannerURL != nil {
+		existing.BannerURL = *req.BannerURL
+	}
+	if req.ExternalProvider != nil {
+		existing.ExternalProvider = *req.ExternalProvider
+	}
+	if req.ExternalProductIDStr != nil && *req.ExternalProductIDStr != existing.ExternalProductIDStr {
+		existing.ExternalProductIDStr = *req.ExternalProductIDStr
+		existing.ExternalProductID = 0
+		if n, err := strconv.ParseInt(existing.ExternalProductIDStr, 10, 64); err == nil && n > 0 {
+			existing.ExternalProductID = n
+		}
+	}
 	if req.Title != nil {
 		existing.Title = *req.Title
 	}
@@ -276,6 +395,9 @@ func (l *ProductAdminLogic) UpdateProduct(prodID uuid.UUID, req *types.AdminUpda
 		existing.FeaturesJSON = *req.FeaturesJSON
 	}
 
+	if err := validateProductPresentation(&existing); err != nil {
+		return nil, err
+	}
 	if err := l.svcCtx.DB.WithContext(l.ctx).Save(&existing).Error; err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}

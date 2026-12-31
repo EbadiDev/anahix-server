@@ -31,6 +31,9 @@ type StorefrontOptions struct {
 }
 
 type Product struct {
+	DurationDays       int                `gorm:"default:0" json:"duration_days"`
+	IsShared           bool               `gorm:"default:false" json:"is_shared"`
+	CustomStockText    string             `gorm:"size:255" json:"custom_stock_text"`
 	Storefront         *StorefrontOptions `gorm:"type:text;serializer:json" json:"storefront,omitempty"`
 	ID                 uuid.UUID          `gorm:"type:varchar(36);primaryKey" json:"id"`
 	Title              string             `gorm:"size:255;not null" json:"title"`

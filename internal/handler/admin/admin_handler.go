@@ -154,14 +154,14 @@ func (h *AdminHandler) ListProducts(c *gin.Context) {
 }
 
 func (h *AdminHandler) CreateProduct(c *gin.Context) {
-	var p model.Product
+	var p types.AdminCreateProductRequest
 	if err := c.ShouldBindJSON(&p); err != nil {
 		result.ParamErrorResult(c, err)
 		return
 	}
 
 	l := admin.NewProductAdminLogic(c.Request.Context(), h.svcCtx)
-	created, err := l.CreateProduct(&p)
+	created, err := l.CreateFromEditor(&p)
 	if err == nil {
 		audit.LogAdminActionAsync(h.svcCtx.DB, getAdminID(c), c.GetString("username"), "CREATE_PRODUCT", "product", created.ID.String(), fmt.Sprintf("ایجاد محصول جدید: %s (%s)", created.TitleFA, created.Slug), created, c.ClientIP(), c.Request.UserAgent())
 	}
