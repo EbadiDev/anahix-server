@@ -39,9 +39,6 @@ func (l *LoyaltyPublicLogic) GetCustomerLoyaltyProfile(customerPhone string) (*t
 	if err := l.svcCtx.DB.WithContext(l.ctx).Where("is_active = ?", true).Order("order_index asc, min_spend_toman asc").Find(&tiers).Error; err != nil {
 		return nil, xerr.NewErrCode(xerr.DatabaseError)
 	}
-	if len(tiers) == 0 {
-		return nil, xerr.NewErrMsg("هیچ سطح وفاداری در سیستم تعریف نشده است")
-	}
 
 	// 2. Fetch loyalty settings
 	systemStatus := "active"
@@ -63,6 +60,45 @@ func (l *LoyaltyPublicLogic) GetCustomerLoyaltyProfile(customerPhone string) (*t
 		if periodSetting.Value != "" {
 			period = periodSetting.Value
 		}
+	}
+
+	// Convert all tiers to DTOs
+	allTiersDTO := make([]types.LoyaltyTierDTO, 0, len(tiers))
+	for _, t := range tiers {
+		var perks []string
+		if t.PerksJSON != "" {
+			_ = json.Unmarshal([]byte(t.PerksJSON), &perks)
+		}
+		allTiersDTO = append(allTiersDTO, types.LoyaltyTierDTO{
+			ID:              t.ID.String(),
+			Code:            t.Code,
+			Name:            t.Name,
+			NameEN:          t.NameEN,
+			MinSpendToman:   t.MinSpendToman,
+			DiscountPercent: t.DiscountPercent,
+			QueuePriority:   t.QueuePriority,
+			BadgeColor:      t.BadgeColor,
+			BadgeGradient:   t.BadgeGradient,
+			Icon:            t.Icon,
+			Description:     t.Description,
+			Perks:           perks,
+			OrderIndex:      t.OrderIndex,
+			IsActive:        t.IsActive,
+		})
+	}
+
+	// When the loyalty club is disabled/coming soon there is no progression to
+	// compute; return the status and tier list so the storefront can render it.
+	if systemStatus != "active" {
+		return &types.CustomerLoyaltyProfileResponse{
+			SystemStatus: systemStatus,
+			Period:       period,
+			AllTiers:     allTiersDTO,
+		}, nil
+	}
+
+	if len(tiers) == 0 {
+		return nil, xerr.NewErrCodeMsg(xerr.NotFound, "هیچ سطح وفاداری در سیستم تعریف نشده است")
 	}
 
 	// 3. Compute live spend for this customer
@@ -165,31 +201,6 @@ func (l *LoyaltyPublicLogic) GetCustomerLoyaltyProfile(customerPhone string) (*t
 		if requiredForNext < 0 {
 			requiredForNext = 0
 		}
-	}
-
-	// Convert all tiers to DTOs
-	var allTiersDTO []types.LoyaltyTierDTO
-	for _, t := range tiers {
-		var perks []string
-		if t.PerksJSON != "" {
-			_ = json.Unmarshal([]byte(t.PerksJSON), &perks)
-		}
-		allTiersDTO = append(allTiersDTO, types.LoyaltyTierDTO{
-			ID:              t.ID.String(),
-			Code:            t.Code,
-			Name:            t.Name,
-			NameEN:          t.NameEN,
-			MinSpendToman:   t.MinSpendToman,
-			DiscountPercent: t.DiscountPercent,
-			QueuePriority:   t.QueuePriority,
-			BadgeColor:      t.BadgeColor,
-			BadgeGradient:   t.BadgeGradient,
-			Icon:            t.Icon,
-			Description:     t.Description,
-			Perks:           perks,
-			OrderIndex:      t.OrderIndex,
-			IsActive:        t.IsActive,
-		})
 	}
 
 	var currentPerks []string

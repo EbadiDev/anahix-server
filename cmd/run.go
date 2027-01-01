@@ -772,6 +772,9 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 		log.Println("🌱 Seeded official tax billing configurations (category: 'billing')")
 	}
 
+	// Seed Loyalty Tiers and VIP Club Configurations (system data, not demo content)
+	seedLoyaltyData(db)
+
 	if !seedDemo {
 		log.Println("ℹ️ Demo content seeding skipped (set SEED_DEMO_DATA=true or debug mode to enable)")
 		return
@@ -786,9 +789,6 @@ func seedInitialData(db *gorm.DB, seedDemo bool) {
 
 	// Seed Blog Articles, Knowledge Base Guides, and Content Taxonomies
 	seedContentData(db)
-
-	// Seed Loyalty Tiers and VIP Club Configurations
-	seedLoyaltyData(db)
 
 	// Seed Promotional Banners, Holiday Theme Settings, and Flash Deals
 	seedBannersAndThemeData(db)

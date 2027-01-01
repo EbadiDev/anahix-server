@@ -23,19 +23,11 @@ func NewLoyaltyHandler(svcCtx *svc.ServiceContext) *LoyaltyHandler {
 // @Security     BearerAuth
 // @Router       /loyalty/profile [get]
 func (h *LoyaltyHandler) GetMyLoyaltyProfile(c *gin.Context) {
-	phone := c.Query("phone")
+	// CustomerOptionalAuthMiddleware populates "mobile" for authenticated clients.
+	phone := strings.TrimSpace(c.GetString("mobile"))
 	if phone == "" {
-		// Try resolving phone from authenticated customer claims if available
-		if val, exists := c.Get("claims"); exists {
-			if claims, ok := val.(map[string]interface{}); ok {
-				if p, ok := claims["phone"].(string); ok {
-					phone = p
-				}
-			}
-		}
+		phone = strings.TrimSpace(c.Query("phone"))
 	}
-
-	phone = strings.TrimSpace(phone)
 
 	l := public.NewLoyaltyPublicLogic(c.Request.Context(), h.svcCtx)
 	resp, err := l.GetCustomerLoyaltyProfile(phone)
